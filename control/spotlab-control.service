@@ -1,0 +1,21 @@
+[Unit]
+Description=SpotLab private paper dashboard and pause switch
+After=network-online.target spotlab-monitor.service
+ConditionPathExists=/etc/spotlab/spotlab-bot
+[Service]
+User=spotlabctl
+Group=spotlabctl
+ExecStart=/usr/bin/python3 -IBu /opt/spotlab-control/bot.py
+LoadCredentialEncrypted=spotlab-bot:/etc/spotlab/spotlab-bot
+ProtectSystem=strict
+ReadWritePaths=/var/lib/spotlab-control
+ProtectHome=true
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=10
+UMask=0077
+[Install]
+WantedBy=multi-user.target
