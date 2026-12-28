@@ -1,0 +1,188 @@
+import asyncio
+import json
+import time
+from decimal import Decimal as D
+from pathlib import Path
+
+from market import Feed
+from paper import Paper
+from signals import explicit, parse
+from summary import paused, publish
+
+
+class Pipeline:
+    def __init__(self, db):
+        self.db = db
+        self.feed = Feed()
+        self.paper = Paper(db)
+        self.feed.pinned = self.paper.active
+        self.feed.on_book = self.paper.tick
+        for pair in self.paper.active:
+            self.feed.want(pair)
+        self.tol = (
+            D(
+                json.loads(Path(__file__).with_name("settings.json").read_text())[
+                    "entry_tolerance_pct"
+                ]
+            )
+            / 100
+        )
+        if not 0 <= self.tol <= D(".02"):
+            raise ValueError("entry tolerance")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS health (id INTEGER PRIMARY KEY, stamp REAL, pairs INTEGER, books INTEGER, updates INTEGER, reconnects INTEGER, catalog_age REAL)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS refs (source TEXT, ref TEXT, stamp REAL, PRIMARY KEY(source,ref))"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS checks (source TEXT, message INTEGER, pair TEXT, stamp REAL, status TEXT, age_ms REAL, PRIMARY KEY(source,message))"
+        )
+
+    def check(self, setup):
+        pair = setup.pair
+        status = self.feed.status(pair)
+        if status != "listed":
+            return status, None
+        self.feed.want(pair)
+        book = self.feed.book(pair)
+        if not book:
+            return "waiting_for_book", None
+        bid, ask, stamp = book
+        age = round(1000 * (time.time() - stamp), 2)
+        long = setup.side == "LONG"
+        entry = ask if long else bid
+        if age < 0 or age > 4000:
+            return "stale_book", age
+        if not setup.low * (1 - self.tol) <= entry <= setup.high * (1 + self.tol):
+            return "outside_range", age
+        if not (
+            setup.stop < bid <= ask < setup.targets[0]
+            if long
+            else setup.targets[0] < bid <= ask < setup.stop
+        ):
+            return "crossed_exit", age
+        return "public_checks_only", age
+
+    def save(self, source, mid, setup, status, age):
+        self.db.execute(
+            "INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?,?)",
+            (source, mid, setup.pair, time.time(), status, age),
+        )
+
+    def admit(self, source, mid, setup, status, stamp):
+        if paused():
+            return "paper_paused"
+        if status != "public_checks_only":
+            return status
+        if source not in ("profile_a", "profile_b", "profile_c"):
+            return "channel_review"
+        if self.db.execute(
+            "SELECT 1 FROM samples WHERE source=? AND message=? AND kind='edit'",
+            (source, mid),
+        ).fetchone():
+            return "edited_review"
+        now = time.time()
+        if not 0 <= now - stamp <= 300:
+            return "expired"
+        book = self.feed.book(setup.pair)
+        if not book:
+            return "stale_book"
+        return self.paper.enter(
+            source, mid, setup, book, self.feed.rows[setup.pair], now
+        )
+
+    async def recheck(self, source, mid, setup, stamp):
+        try:
+            for _ in range(20):
+                await asyncio.sleep(0.25)
+                status, age = self.check(setup)
+                if status != "waiting_for_book":
+                    break
+            status = self.admit(source, mid, setup, status, stamp)
+            self.save(
+                source,
+                mid,
+                setup,
+                "book_timeout" if status == "waiting_for_book" else status,
+                age,
+            )
+        except Exception as exc:
+            print("book check failure", type(exc).__name__)
+
+    def handle(self, source, m, kind, wall):
+        label, s = parse(
+            source, m.raw_text or "", bool(m.reply_to), bool(m.fwd_from), kind == "edit"
+        )
+        if not s:
+            return label, None, None
+        if source in ("profile_d", "profile_e"):
+            return "channel_review", s.pair, None
+        if not explicit(source, m.raw_text) or getattr(m, "edit_date", None):
+            return "template_review", s.pair, None
+        if any(
+            type(entity).__name__
+            in (
+                "MessageEntityStrike",
+                "MessageEntitySpoiler",
+                "MessageEntityBlockquote",
+            )
+            for entity in getattr(m, "entities", None) or ()
+        ):
+            return "format_review", s.pair, None
+        if not -1 <= wall - m.date.timestamp() <= 300:
+            return "stale_signal", s.pair, None
+        if self.db.execute(
+            "SELECT 1 FROM samples WHERE source=? AND message=? AND kind='post'",
+            (source, m.id),
+        ).fetchone():
+            return "duplicate", None, None
+        keys = []
+        if m.grouped_id:
+            keys.append("album:" + str(m.grouped_id))
+        if s.reference:
+            keys.append("signal:" + s.reference)
+        for key in keys:
+            if not self.db.execute(
+                "INSERT OR IGNORE INTO refs VALUES(?,?,?)", (source, key, wall)
+            ).rowcount:
+                return "duplicate", s.pair, None
+        status, age = self.check(s)
+        status = self.admit(source, m.id, s, status, m.date.timestamp())
+        self.save(source, m.id, s, status, age)
+        if status == "waiting_for_book":
+            asyncio.create_task(self.recheck(source, m.id, s, m.date.timestamp()))
+        return label, s.pair, status
+
+    async def heartbeat(self):
+        counter = 0
+        while True:
+            f = self.feed
+            self.db.execute(
+                "INSERT OR REPLACE INTO health VALUES(1,?,?,?,?,?,?)",
+                (
+                    time.time(),
+                    len(f.rows),
+                    sum(bool(f.book(p)) for p in f.wanted),
+                    f.count,
+                    f.reconnects,
+                    round(time.monotonic() - f.updated, 1) if f.rows else None,
+                ),
+            )
+            if counter % 360 == 0:
+                cut = time.time() - 30 * 86400
+                for table, col in [
+                    ("samples", "received"),
+                    ("checks", "stamp"),
+                    ("refs", "stamp"),
+                ]:
+                    self.db.execute(f"DELETE FROM {table} WHERE {col}<?", (cut,))
+            try:
+                publish(self.db, self.owner)
+            except Exception as exc:
+                print("summary unavailable", type(exc).__name__)
+            counter += 1
+            await asyncio.sleep(10)
+
+    async def run(self):
+        await asyncio.gather(self.feed.refresh(), self.feed.stream(), self.heartbeat())

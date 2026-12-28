@@ -1,0 +1,30 @@
+[Unit]
+Description=SpotLab five-channel monitor and three-way paper simulation
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+Environment=SPOTLAB_CHANNELS=/etc/spotlab-channels.json
+Environment=SPOTLAB_VIEW=/var/lib/spotlab-view/summary.json
+Environment=SPOTLAB_PAUSE=/var/lib/spotlab-control/paused
+ReadWritePaths=/var/lib/spotlab-view
+User=spotlabtg
+Group=spotlabtg
+WorkingDirectory=/opt/spotlab-tg/monitor
+ExecStart=/opt/spotlab-tg/venv/bin/python -IBu /opt/spotlab-tg/monitor/listener.py
+LoadCredentialEncrypted=telegram-app:/etc/spotlab/telegram-app
+LoadCredentialEncrypted=telegram-session:/etc/spotlab/telegram-session
+StateDirectory=spotlab-monitor
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=20
+[Install]
+WantedBy=multi-user.target
