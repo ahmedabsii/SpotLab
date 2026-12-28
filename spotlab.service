@@ -1,0 +1,11 @@
+[Unit]
+Description=SpotLab paper position monitor
+[Service]
+WorkingDirectory=%h/spotlab
+ExecStart=/usr/bin/python3 -B %h/spotlab/spotlab.py watch
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target
