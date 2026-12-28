@@ -1,0 +1,20 @@
+[Unit]
+Description=SpotLab single Hermes explanation
+[Service]
+User=spotlabai
+Group=spotlabai
+WorkingDirectory=/var/lib/spotlabai
+Environment=HOME=/var/lib/spotlabai
+ExecStart=/var/lib/spotlabai/release/venv314/bin/python -IB /opt/spotlab-control/explain.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/spotlabai
+PrivateTmp=true
+PrivateDevices=yes
+NoNewPrivileges=true
+LimitCORE=0
+RuntimeMaxSec=60
+UMask=0077

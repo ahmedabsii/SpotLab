@@ -1,0 +1,93 @@
+"""One-shot socket worker for sealed, numerical paper results."""
+
+import contextlib
+import io
+import json
+import logging
+import os
+import re
+import sys
+from decimal import Decimal
+
+
+def summary(value):
+    names = ["conservative", "balanced", "aggressive"]
+    if sorted(value) != sorted(names):
+        raise ValueError()
+    lines = []
+    for name in names:
+        item = value[name]
+        n, w, net = item["closed"], item["wins"], item["net"]
+        if (
+            type(w) is not int
+            or type(n) is not int
+            or not 0 <= w <= n
+            or not re.fullmatch(r"-?\d{1,16}(?:\.\d{1,4})?", net)
+        ):
+            raise ValueError()
+        lines.append(f"{name}: {n} closed, {w} wins, net {net} virtual USDT")
+    return "\n".join(lines)
+
+
+def free_model(prices):
+    for model, row in prices.items():
+        if (
+            model.endswith(":free")
+            and Decimal(str(row.get("prompt", -1))) == 0
+            and Decimal(str(row.get("completion", -1))) == 0
+            and not any(
+                Decimal(str(row.get(k, 0)))
+                for k in ("request", "input_cache_read", "input_cache_write")
+            )
+        ):
+            return model
+    raise ValueError("no free model")
+
+
+def explain(value):
+    from hermes_cli.auth import resolve_nous_runtime_credentials
+    from hermes_cli.models import check_nous_free_tier
+    from hermes_cli.models_pricing import get_pricing_for_provider
+    from run_agent import AIAgent
+
+    prompt = summary(value)
+    if check_nous_free_tier(force_fresh=True) is not True:
+        return "Free Nous access has not been verified. Use /results."
+    creds = resolve_nous_runtime_credentials()
+    model = free_model(get_pricing_for_provider("nous", force_refresh=True))
+    agent = AIAgent(
+        model=model,
+        provider="nous",
+        api_key=creds["api_key"],
+        base_url=creds["base_url"],
+        enabled_toolsets=[],
+        max_iterations=1,
+        max_tokens=450,
+        quiet_mode=True,
+        skip_context_files=True,
+        skip_memory=True,
+        skip_background_review=True,
+        save_trajectories=False,
+        fallback_model=None,
+    )
+    if agent.tools or agent.model != model or getattr(agent, "fallback_model", None):
+        raise ValueError("unexpected agent configuration")
+    result = agent.run_conversation(
+        user_message="Explain these simulated results to a student in under 100 words. These are all-time realized totals. Warn about sample size and differing close counts. No predictions or recommendations.\n"
+        + prompt
+    )
+    if result.get("error") or result.get("failed") or not result.get("final_response"):
+        raise ValueError()
+    return "Hermes · simulation only\n" + result["final_response"][:3000]
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    output = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            answer = explain(json.loads(sys.stdin.buffer.readline(4096)))
+    except Exception:
+        answer = "Free Hermes unavailable. Use /results."
+    os.write(output, (json.dumps(dict(answer=answer)) + "\n").encode())

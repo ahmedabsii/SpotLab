@@ -1,0 +1,10 @@
+[Unit]
+Description=Local aggregate-only Hermes socket
+[Socket]
+ListenStream=/run/spotlab-explain.sock
+SocketUser=spotlabctl
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+[Install]
+WantedBy=sockets.target
