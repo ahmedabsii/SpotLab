@@ -11,10 +11,10 @@ from decimal import ROUND_DOWN, ROUND_UP
 from decimal import Decimal as D
 from pathlib import Path
 
+import preferences
+
 DB = Path("/var/lib/spotlab-control/manual.sqlite")
 FEE = D("0.001")
-TTL = 60
-DRIFT = D("0.0025")
 HELP = """Manual spot simulator · 1x
 /order buy BTC with 100 USDT stop loss 2% take profit 5%
 /order hold BTC with 100 USDT  (no stop or target)
@@ -22,7 +22,7 @@ HELP = """Manual spot simulator · 1x
 /order sell BTC  (entire manual position)
 /portfolio  Manual paper wallet
 /cancel  Discard preview
-Reply yes directly to one preview within 60s. No exchange orders."""
+Reply yes directly to one preview before it expires. No exchange orders."""
 NUMBER = r"[0-9]{1,9}(?:\.[0-9]{1,8})?"
 COIN = r"[A-Z0-9]{2,15}"
 LEVELS = rf" (?:SL|STOP LOSS) ({NUMBER})%(?: (?:TP|TAKE PROFIT) ({NUMBER})%)?"
@@ -65,6 +65,8 @@ def public(endpoint, pair):
     url = f"https://api.bybit.com/v5/market/{endpoint}?category=spot&symbol={pair}"
     if endpoint == "orderbook":
         url += "&limit=1"
+    if endpoint == "kline":
+        url += "&interval=15&limit=21"
     with urllib.request.urlopen(url, timeout=4) as response:
         data = json.load(response)
     if data["retCode"] != 0:
@@ -147,7 +149,7 @@ class Plan:
     position: int | None
     hold: bool = False
 
-    def preview(self):
+    def preview(self, cfg=preferences.DEFAULTS):
         gross = self.qty * self.price
         side = "Buy" if self.budget else "Sell entire manual position"
         lines = [
@@ -177,7 +179,7 @@ class Plan:
                 f"Estimated proceeds {fmt(gross * (1 - FEE))} USDT. Ends position and exits."
             )
         lines.append(
-            "Reply yes to this message within 60s or /cancel. Max price change 0.25%. Size and exits recalculate at the simulated fill. Stops can slip."
+            f"Reply yes to this message within {cfg['ttl']}s or /cancel. Max price change {cfg['drift']}%. Size and exits recalculate at the simulated fill. Stops can slip."
         )
         return "\n".join(lines)
 
@@ -190,6 +192,7 @@ def connect(path):
 
 def initialize(db):
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS preferences(owner INTEGER,name TEXT,value TEXT,PRIMARY KEY(owner,name));
     CREATE TABLE IF NOT EXISTS wallet(owner INTEGER PRIMARY KEY, cash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS manual(id INTEGER PRIMARY KEY, owner INTEGER, base TEXT, qty TEXT,
       price TEXT, cost TEXT, stop TEXT NOT NULL, target TEXT, opened REAL, closed REAL,
@@ -370,7 +373,24 @@ class Desk:
         self.market = market
         self.lock = threading.Lock()
         self.generation = 0
+        self.review_gate = None
         self.pending = None
+
+    def propose(self, owner, request, params, send, gate, generation):
+        with self.lock:
+            if generation != self.generation or not gate():
+                return False
+            cfg = preferences.load(self.db, owner)
+            if self.pending and time.monotonic() - self.pending[2] < int(cfg["ttl"]):
+                return False
+            p = plan(self.db, owner, params, self.market)
+            if p.hold or p.stop is None or p.target is None or not gate(p):
+                return False
+            started = time.monotonic()
+            message = send(p.preview(cfg))
+            self.pending = (owner, message["message_id"], started, request, params, p)
+            self.review_gate = gate
+            return True
 
     def begin_draft(self):
         with self.lock:
@@ -401,7 +421,12 @@ class Desk:
         if word == "/pause":
             self.pending = None
             return False
-        if word not in ("/order", "/cancel", "/portfolio") and text.lower() not in (
+        if word not in (
+            "/order",
+            "/cancel",
+            "/portfolio",
+            "/settings",
+        ) and text.lower() not in (
             "yes",
             "no",
         ):
@@ -418,6 +443,34 @@ class Desk:
         return True
 
     def route(self, owner, msg, text, word, send, paused):
+        cfg = preferences.load(self.db, owner)
+        if word == "/settings":
+            if text.lower() == "/settings":
+                return preferences.show(cfg)
+            self.pending = None
+            self.generation += 1
+            change = preferences.change(text)
+            if not change:
+                return "Invalid setting. " + preferences.show(cfg)
+            key, value = change
+            note = (
+                " Filtered captions will be sent to Nous."
+                if change == ("captions", "on")
+                else ""
+            )
+            started = time.monotonic()
+            reply = send(
+                f"Change {key} from {cfg[key]} to {value}?{note} Reply yes to this message within {cfg['ttl']}s or /cancel."
+            )
+            self.pending = (
+                owner,
+                reply["message_id"],
+                started,
+                msg["message_id"],
+                None,
+                change,
+            )
+            return None
         if word == "/portfolio":
             return portfolio(self.db, owner)
         if word in ("/cancel", "no"):
@@ -430,7 +483,8 @@ class Desk:
                 raise Reject("New entries paused.")
             p = plan(self.db, owner, params, self.market)
             started = time.monotonic()
-            preview = send(p.preview())
+            preview = send(p.preview(cfg))
+            self.review_gate = None
             self.pending = (
                 owner,
                 preview["message_id"],
@@ -446,15 +500,26 @@ class Desk:
         if owner != who or (msg.get("reply_to_message") or {}).get("message_id") != mid:
             raise Reject("Reply yes directly to the current preview.")
         self.pending = None
-        if time.monotonic() - start >= TTL:
+        if time.monotonic() - start >= int(cfg["ttl"]):
             raise Reject("Preview expired. Request another.")
+        if params is None:
+            with self.db:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO preferences VALUES(?,?,?)",
+                    (owner, *previous),
+                )
+            self.generation += 1
+            return "Saved. " + preferences.show(preferences.load(self.db, owner))
         if previous.budget is not None and paused():
             raise Reject("New entries paused.")
         current = plan(self.db, owner, params, self.market, True)
         if (
-            time.monotonic() - start >= TTL
+            time.monotonic() - start >= int(cfg["ttl"])
             or current.position != previous.position
-            or abs(current.price - previous.price) > previous.price * DRIFT
+            or abs(current.price - previous.price)
+            > previous.price * D(cfg["drift"]) / 100
         ):
             raise Reject("Preview expired or changed. Request a new preview.")
+        if self.review_gate is not None and not self.review_gate(current):
+            raise Reject("Review expired or withdrawn. No trade.")
         return execute(self.db, owner, request, current)
