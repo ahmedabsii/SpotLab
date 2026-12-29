@@ -1,4 +1,4 @@
-"""Atomic export of aggregate diagnostics only. No Telegram text or session access for the bot."""
+"""Atomic export of statistics and short-lived filtered review candidates."""
 
 import json
 import os
@@ -68,12 +68,12 @@ def snapshot(db, owner):
     return data
 
 
-def publish(db, owner):
+def publish(db, owner, leads=None):
     if "SPOTLAB_VIEW" not in os.environ:
         return
     path = Path(os.environ["SPOTLAB_VIEW"])
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(snapshot(db, owner)))
+    tmp.write_text(json.dumps(dict(snapshot(db, owner), reviews=leads or [])))
     tmp.chmod(0o640)
     tmp.replace(path)
 
