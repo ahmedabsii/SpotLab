@@ -4,6 +4,7 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
+from exits import protected, request
 from market import Feed
 from paper import Paper
 from signals import explicit, parse
@@ -12,6 +13,7 @@ from summary import paused, publish
 
 class Pipeline:
     def __init__(self, db):
+        self.waiting = {}
         self.db = db
         self.feed = Feed()
         self.paper = Paper(db)
@@ -48,6 +50,8 @@ class Pipeline:
         book = self.feed.book(pair)
         if not book:
             return "waiting_for_book", None
+        if not protected(setup, book):
+            return "crossed_exit", None
         bid, ask, stamp = book
         age = round(1000 * (time.time() - stamp), 2)
         long = setup.side == "LONG"
@@ -96,6 +100,8 @@ class Pipeline:
         try:
             for _ in range(20):
                 await asyncio.sleep(0.25)
+                if (source, mid) not in self.waiting:
+                    return
                 status, age = self.check(setup)
                 if status != "waiting_for_book":
                     break
@@ -110,7 +116,13 @@ class Pipeline:
         except Exception as exc:
             print("book check failure", type(exc).__name__)
 
+        finally:
+            self.waiting.pop((source, mid), None)
+
     def handle(self, source, m, kind, wall):
+        result = request(self, source, m, kind, wall)
+        if result:
+            return result
         label, s = parse(
             source, m.raw_text or "", bool(m.reply_to), bool(m.fwd_from), kind == "edit"
         )
@@ -151,6 +163,7 @@ class Pipeline:
         status = self.admit(source, m.id, s, status, m.date.timestamp())
         self.save(source, m.id, s, status, age)
         if status == "waiting_for_book":
+            self.waiting[source, m.id] = (s, wall)
             asyncio.create_task(self.recheck(source, m.id, s, m.date.timestamp()))
         return label, s.pair, status
 
