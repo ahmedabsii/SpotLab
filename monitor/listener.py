@@ -111,7 +111,13 @@ async def main():
         pipe.owner = me.id
         server = await registry.start()
         print("Telegram authenticated. Active channel filters:", len(registry.active))
-        task = asyncio.gather(pipe.run(), pipe.learning.run(registry))
+        task = asyncio.gather(
+            pipe.run(),
+            pipe.learning.run(registry),
+            registry.audit.run(
+                registry, Path(os.environ["STATE_DIRECTORY"]) / "audit.once"
+            ),
+        )
         done, _ = await asyncio.wait(
             [task, client.disconnected], return_when=asyncio.FIRST_COMPLETED
         )

@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import channel_admin
 import orders
+import preferences
 import reviews
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
@@ -277,6 +278,47 @@ def register_menu(token):
             time.sleep(30)
 
 
+def signals():
+    db = orders.connect(orders.DB)
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS signal_budget(day INTEGER PRIMARY KEY,used INTEGER)"
+    )
+    while True:
+        time.sleep(1)
+        try:
+            owner = json.loads(VIEW.read_text())["owner"]
+            cfg = preferences.load(db, owner)
+            if PAUSE.exists() or cfg["captions"] != "on" or cfg["reviews"] != "on":
+                continue
+            day = int(time.time() // 86400)
+            row = db.execute(
+                "SELECT used FROM signal_budget WHERE day=?", (day,)
+            ).fetchone()
+            if row and row[0] >= int(cfg["signals"]):
+                continue
+            job = channel_admin.request(owner, "signal", cfg["sources"])
+            if (
+                not job.get("signal")
+                or preferences.load(db, owner) != cfg
+                or PAUSE.exists()
+            ):
+                continue
+            db.execute(
+                "INSERT INTO signal_budget VALUES(?,1) ON CONFLICT(day) DO UPDATE SET used=used+1",
+                (day,),
+            )
+            db.commit()
+            answer = explain({"signal": job["signal"]})
+            if preferences.load(db, owner) == cfg and not PAUSE.exists():
+                channel_admin.request(
+                    owner,
+                    "interpreted",
+                    json.dumps(dict(key=job["key"], answer=answer)),
+                )
+        except Exception:
+            time.sleep(3)
+
+
 def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
@@ -300,6 +342,7 @@ def main():
         args=(VIEW, explain, lambda owner, text: send(token, owner, text)),
         daemon=True,
     ).start()
+    threading.Thread(target=signals, daemon=True).start()
     worker = None
     offset = 0
     while True:

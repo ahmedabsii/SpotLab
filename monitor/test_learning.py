@@ -111,7 +111,15 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.emit(F.replace("BTC", "BTCC"), 14)[2], "unlisted")
         self.assertFalse(self.p.paper.active)
         self.db.execute("update layouts set enabled=0 where id=1")
-        self.assertEqual(self.emit(F.replace("105", "109"), 15)[2], "paper_opened")
+        self.assertEqual(self.emit(F.replace("105", "109"), 15)[2], "awaiting_hermes")
+        self.assertFalse(self.p.paper.active)
+        job = self.p.jobs.claim("c1")
+        while job and "109" not in job["signal"]:
+            self.p.jobs.finish(job["key"], "{}")
+            job = self.p.jobs.claim("c1")
+        answer = '{"v":1,"kind":"trade","base":"BTC","side":"LONG","entry":["100"],"stop":"95","targets":["109"]}'
+        self.assertEqual(self.p.jobs.finish(job["key"], answer), {"status": "verified"})
+        self.assertEqual(self.p.jobs.finish(job["key"], answer), {})
         self.assertEqual(
             self.db.execute("select count(*) from trials").fetchone()[0], 3
         )

@@ -9,6 +9,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from audit import Audit
 from summary import PROFILES, publish
 
 
@@ -22,6 +23,7 @@ class Registry:
     def __init__(self, db, pipe, client, seed):
         self.db, self.pipe, self.client = db, pipe, client
         self.ticket = None
+        self.audit = Audit()
         db.execute("""CREATE TABLE IF NOT EXISTS tracked(
           code INTEGER PRIMARY KEY, peer INTEGER UNIQUE NOT NULL, source TEXT UNIQUE NOT NULL,
           title TEXT NOT NULL, active INTEGER NOT NULL, since INTEGER NOT NULL)""")
@@ -66,6 +68,12 @@ class Registry:
             return {"message": "Owner mismatch."}
         op = req["op"]
         arg = req.get("arg", "").strip()
+        if op == "audit":
+            return self.audit.take(**json.loads(arg))
+        if op == "signal":
+            return self.pipe.jobs.claim(arg)
+        if op == "interpreted":
+            return self.pipe.jobs.finish(**json.loads(arg))
         if op == "training":
             return self.pipe.learning.work()
         if op == "assessed":
@@ -186,6 +194,7 @@ class Registry:
                 (code, peer, source, title, since),
             )
         self.reload()
+        self.pipe.jobs.expire(source)
         if self.pipe.learning:
             self.pipe.learning.reset(source, enable)
         if not enable:
@@ -221,6 +230,6 @@ class Registry:
         path = Path(os.environ["SPOTLAB_VIEW"]).with_name("channels.sock")
         if path.is_socket():
             path.unlink()
-        server = await asyncio.start_unix_server(self.serve, path=path, limit=2048)
+        server = await asyncio.start_unix_server(self.serve, path=path, limit=8192)
         path.chmod(0o660)
         return server
