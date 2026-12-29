@@ -168,6 +168,7 @@ class Ask(unittest.TestCase):
         gate = Event()
         with (
             patch.object(bot, "send") as send,
+            patch.object(bot, "PAUSE"),
             patch.object(bot, "explain", side_effect=lambda _: gate.wait(2)),
         ):
             worker = bot.dispatch("fake", "/ask hello", self.data, None)
