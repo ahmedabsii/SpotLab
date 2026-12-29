@@ -50,13 +50,13 @@ flowchart LR
     V --> P[Three simulated portfolios]
     P --> J[(SQLite journal)]
     J --> D[Private dashboard]
-    D -->|Optional numeric totals| H[Hermes]
+    D -->|Question and selected paper stats| H[Hermes]
 ```
 
 - [Signal filters](monitor/signals.py) separate new trade tickets from replies, analysis and unsupported formats. Three profiles are eligible. Two remain review-only.
 - [WebSocket cache](monitor/market.py) tracks both retrieval cost and quote age. A fast lookup can still return an old quote.
 - [Sizing](monitor/sizing.py) enforces a 3× entry ceiling and a planned risk budget. [Exit accounting](monitor/paper.py) records partial fills, estimated fees and borrowing costs.
-- [Control bot](control/README.md) accepts the owner's private commands. Optional Hermes explanations use numeric summaries, with tools disabled.
+- [Control bot](control/README.md) accepts the owner's private commands. Use `/ask How are the three strategies performing?` for a read-only answer from free Hermes. Tools are disabled.
 - [Experiment guide](monitor/PAPER.md) covers limitations, costs and restart behavior. [Decision log](DECISIONS.md) records the reasoning and measured timings.
 
 ## Project history and privacy
