@@ -29,6 +29,9 @@ def msg(body, mid=1, **kw):
 def market(p):
     for pair in ("BTCUSDT", "ETHUSDT"):
         p.feed.rows[pair] = dict(
+            symbol=pair,
+            baseCoin=pair[:-4],
+            quoteCoin="USDT",
             status="Trading",
             marginTrading="utaOnly",
             lotSizeFilter=dict(

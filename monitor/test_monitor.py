@@ -72,7 +72,15 @@ class Tests(unittest.TestCase):
         f = p.feed
         s = parse("profile_a", B)[1]
         self.assertEqual(p.check(s)[0], "catalog_unavailable")
-        f.rows = {"BTCUSDT": dict(status="Trading", marginTrading="none")}
+        f.rows = {
+            "BTCUSDT": dict(
+                symbol="BTCUSDT",
+                baseCoin="BTC",
+                quoteCoin="USDT",
+                status="Trading",
+                marginTrading="none",
+            )
+        }
         f.updated = time.monotonic()
         self.assertEqual(f.status("UNKNOWNUSDT"), "unlisted")
         self.assertEqual(p.check(s)[0], "no_uta_margin")
