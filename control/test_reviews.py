@@ -119,6 +119,8 @@ class ReviewTests(unittest.TestCase):
             self.assertIsNone(preferences.change("/settings " + cmd))
 
     def test_range_and_link(self):
+        self.assertIsNotNone(reviews.verdict(REPLY.replace("support", "range " * 45)))
+        self.assertIsNone(reviews.verdict(REPLY.replace("support", "range " * 100)))
         self.assertIn(
             "98-105", reviews.verdict(REPLY.replace("support", "98–105 support"))
         )

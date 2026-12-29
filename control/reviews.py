@@ -66,7 +66,7 @@ def verdict(answer):
             return None
         result[key] = result[key].translate(str.maketrans("–—−‑‘’", "----''"))
         if not re.fullmatch(
-            r"[a-zA-Z0-9 .,()%+'’:-]{12,240}", result[key]
+            r"[a-zA-Z0-9 .,()%+'’:-]{12,500}", result[key]
         ) or re.search(
             r"\b(?:yes|approve|confirm|guaranteed|reply|password|execute)\b|[a-z0-9]\.[a-z]{2,}\b",
             result[key],
