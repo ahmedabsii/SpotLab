@@ -11,6 +11,7 @@ from decimal import ROUND_DOWN, ROUND_UP
 from decimal import Decimal as D
 from pathlib import Path
 
+import channel_admin
 import preferences
 
 DB = Path("/var/lib/spotlab-control/manual.sqlite")
@@ -425,6 +426,9 @@ class Desk:
             "/order",
             "/cancel",
             "/portfolio",
+            "/findchannel",
+            "/addchannel",
+            "/removechannel",
             "/settings",
         ) and text.lower() not in (
             "yes",
@@ -444,6 +448,30 @@ class Desk:
 
     def route(self, owner, msg, text, word, send, paused):
         cfg = preferences.load(self.db, owner)
+        if word in ("/addchannel", "/removechannel", "/findchannel"):
+            if word != "/findchannel":
+                self.pending = None
+                self.generation += 1
+            arg = text[len(word) :].strip()
+            if len(arg) > 100:
+                return "Search with a shorter name, username or ID."
+            result = channel_admin.request(owner, word[1:], arg)
+            if "ticket" not in result:
+                return result["message"]
+            started = time.monotonic()
+            reply = send(
+                result["message"]
+                + f"\nReply yes to this message within {cfg['ttl']}s or /cancel."
+            )
+            self.pending = (
+                owner,
+                reply["message_id"],
+                started,
+                msg["message_id"],
+                "channel",
+                result["ticket"],
+            )
+            return None
         if word == "/settings":
             if text.lower() == "/settings":
                 return preferences.show(cfg)
@@ -453,6 +481,8 @@ class Desk:
             if not change:
                 return "Invalid setting. " + preferences.show(cfg)
             key, value = change
+            if key == "sources" and not channel_admin.valid_selection(value):
+                return "Use active codes from /channels."
             note = (
                 " Filtered captions will be sent to Nous."
                 if change == ("captions", "on")
@@ -502,6 +532,8 @@ class Desk:
         self.pending = None
         if time.monotonic() - start >= int(cfg["ttl"]):
             raise Reject("Preview expired. Request another.")
+        if params == "channel":
+            return channel_admin.request(owner, "apply", previous)["message"]
         if params is None:
             with self.db:
                 self.db.execute(

@@ -12,6 +12,7 @@ from telethon.sessions import StringSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pipeline import Pipeline
+from registry import Registry
 
 logging.disable(logging.CRITICAL)
 channels = {
@@ -35,14 +36,22 @@ def connect(path):
     return db
 
 
-def register(client, db, pipe):
+def register(client, db, pipe, registry=None):
+    def selected(e):
+        return e.chat_id in (registry.active if registry else channels)
+
     async def record(e, kind):
         wall = time.time()
         start = time.perf_counter()
-        if e.chat_id not in channels or not e.is_channel:
+        if not selected(e) or not e.is_channel:
             return
         m = e.message
-        source = channels[e.chat_id]
+        if registry:
+            source, since = registry.active[e.chat_id]
+            if m.date.timestamp() < since:
+                return
+        else:
+            source = channels[e.chat_id]
         stamp = (m.edit_date if kind == "edit" else m.date) or m.date
         try:
             result = pipe.handle(source, m, kind, wall)
@@ -66,11 +75,11 @@ def register(client, db, pipe):
             print("database failure", type(ex).__name__)
             await client.disconnect()
 
-    @client.on(events.NewMessage(chats=list(channels), incoming=True))
+    @client.on(events.NewMessage(func=selected, incoming=True))
     async def new(e):
         await record(e, "post")
 
-    @client.on(events.MessageEdited(chats=list(channels)))
+    @client.on(events.MessageEdited(func=selected))
     async def edit(e):
         await record(e, "edit")
 
@@ -91,14 +100,17 @@ async def main():
     )
     db = connect(Path(os.environ["STATE_DIRECTORY"]) / "samples.sqlite")
     pipe = Pipeline(db)
-    register(client, db, pipe)
+    registry = Registry(db, pipe, client, channels)
+    register(client, db, pipe, registry)
+    server = None
     try:
         await client.connect()
         me = await client.get_me()
         if not me:
             raise RuntimeError("invalid session")
         pipe.owner = me.id
-        print("Telegram authenticated. Active channel filters:", len(channels))
+        server = await registry.start()
+        print("Telegram authenticated. Active channel filters:", len(registry.active))
         task = asyncio.create_task(pipe.run())
         done, _ = await asyncio.wait(
             [task, client.disconnected], return_when=asyncio.FIRST_COMPLETED
@@ -107,6 +119,8 @@ async def main():
             await task
         raise RuntimeError("connection ended")
     finally:
+        if server:
+            server.close()
         await client.disconnect()
         db.close()
 

@@ -102,7 +102,12 @@ def process(desk, db, read, paused, explain, send):
         return
     for item in reversed(data["reviews"]):
         source = item["source"]
-        code = "c" + str(list(data["channels"]).index(source) + 1)
+        index = (
+            data.get("tracked", {})
+            .get(source, {})
+            .get("code", list(data["channels"]).index(source) + 1)
+        )
+        code = "c" + str(index)
         if cfg["sources"] != "all" and code not in cfg["sources"].split(","):
             continue
         mid = item["message"]
@@ -147,13 +152,13 @@ def process(desk, db, read, paused, explain, send):
         def notify(body):
             return send(
                 owner,
-                f"Analysis review · {source} #{mid} · {ev['base']}\nPublisher gave no verified entry instruction.\n"
+                f"Analysis review · C{index} {data.get('tracked', {}).get(source, {}).get('title', source)} #{mid} · {ev['base']}\nPublisher gave no verified entry instruction.\n"
                 f"Tags · {', '.join(item['facts'])}\nLast 20 closed 15m candles · {ev['low']}–{ev['high']} USDT. 1h move {ev['hour_pct']}%.\n"
                 f"Hermes · {reason}\nModelled exits based on that range.\n" + body,
             )
 
         # Separate namespace from positive Telegram user message IDs.
-        request = -(list(data["channels"]).index(source) + 1) * 10**12 - mid
+        request = -index * 10**12 - mid
         params = (item["base"], D(cfg["budget"]), D(ev["sl"]), D(ev["tp"]))
         desk.propose(owner, request, params, notify, gate, generation)
         return

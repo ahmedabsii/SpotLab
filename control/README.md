@@ -1,6 +1,6 @@
 # Private Telegram dashboard and Hermes
 
-The monitor and its five signal profiles work independently of the control bot. The controller uses a new BotFather bot. It reads a summary updated every ten seconds. The owner ID comes from the existing authenticated Telegram account. The first person to contact the bot cannot claim it.
+The monitor and its channel profiles work independently of the control bot. The controller uses a new BotFather bot. It reads a summary updated every ten seconds. The owner ID comes from the existing authenticated Telegram account. The first person to contact the bot cannot claim it.
 
 ## Activate on the VM
 
@@ -18,7 +18,7 @@ The monitor and its five signal profiles work independently of the control bot. 
 | Command | Effect |
 |---|---|
 | /status | Shows market health and whether paper entries are enabled. |
-| /channels | Shows per-profile counts over the retained measurement window. |
+| /channels | Shows tracked channels and permanent C codes. |
 | /checks | Shows aggregate reasons for entry decisions. |
 | /open | Lists open simulations, remaining quantities and exits. |
 | /results | Shows closed trades only, wins and modeled net USDT. |
@@ -38,7 +38,7 @@ Open the bot's private chat from the Telegram account used for monitoring. Send 
     /ask Which channel has the highest balanced win rate? Show wins and closes.
     /ask What was the last exit reason for each strategy?
 
-Use /channels for the local mapping from C1 through C5 to your channel aliases. Refer to those codes in questions to avoid sharing names. The controller sends your question verbatim and selected snapshot data through Hermes to Nous. Never include passwords, keys, private captions or identifying details. Telegram and the provider can process the text. The controller does not pass your account ID, channel aliases, message history, position descriptions, credentials or database to the worker.
+Use /channels for the local mapping from active C codes to your channel aliases. Refer to those codes in questions to avoid sharing names. The controller sends your question verbatim and selected snapshot data through Hermes to Nous. Never include passwords, keys, private captions or identifying details. Telegram and the provider can process the text. The controller does not pass your account ID, channel aliases, message history, position descriptions, credentials or database to the worker.
 
 The snapshot includes the open simulation count, 30-day post and candidate counts, all-time wins, closes and net simulated USDT by channel and strategy, and the latest final exit reason and whole-trade net per strategy when available. The strategies run on the same signals. A final stop can follow profitable partial exits. The snapshot cannot establish why a market moved. Verify numbers with /results, /open and /channels.
 
@@ -98,3 +98,18 @@ Send `/settings` to see current values and limits. Send a change and reply `yes`
 | `/settings drift 0.25` | Maximum confirmation price change in percent, 0.05–1. |
 
 The /pause command blocks new entries and reviews while exits continue. /resume restores entries. The bot keeps the original commands separate from AI responses. Neither Hermes nor a channel can issue a confirmation.
+
+## Manage monitored channels
+
+Use the controller from the owner's private chat. Type `/` to see available commands. Changes take effect without a server restart. The bot cannot join or leave Telegram channels for you.
+
+1. Send `/channels` to see tracked channels and their permanent codes. Use `/channels 2` for the next page.
+2. To add a public channel you already follow, send `/addchannel @username` or `/addchannel https://t.me/username`. For a private channel, send `/findchannel name` and copy its signed numeric ID into `/addchannel -1001234567890`. Search covers joined broadcast channels and returns the first twelve matches. Use a narrower search if needed. Never send an invite link.
+3. Verify the title and ID, then reply `yes` to that specific preview before it expires. Use `/cancel` to discard a pending change. A new change replaces any outstanding action.
+4. To stop tracking a channel, send `/removechannel C2` with its actual code and confirm. Use `/addchannel C2` and confirm to restore it while you are still a member.
+
+Freshly added sources use review-only mode. The same caption sharing, cooldown and risk checks apply. With `/settings sources all`, new sources are eligible for review automatically. With a custom list, include the new code using a command such as `/settings sources C1,C6`. This setting controls AI reviews only. Each restored original profile resumes its previous parsing permissions. No history is imported.
+
+Removal blocks future posts, manual review proposals and entries awaiting prices from that source. It also stops publisher exit instructions. Existing positions retain their configured price exits. Unprotected manual holdings still require a manual sale. Historical results remain in lifetime totals and do not change channel codes. Removing the last channel leaves the monitor idle until one is added.
+
+The listener stores the registry in its own SQLite database. The original JSON file seeds it on first run. Editing that file later does not override owner changes. A restricted local Unix socket handles channel discovery and single-use changes. Only the monitor uses the Telegram user session. Channel titles and peer IDs stay out of the statistical model prompt. Search results go only to the owner.
