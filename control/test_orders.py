@@ -112,6 +112,23 @@ class Manual(unittest.TestCase):
         self.assertLess(orders.cash(self.db, 77), 995)
         self.assertIn("stop", self.chat("/portfolio"))
 
+    def test_explicit_holding_only(self):
+        self.assertIn("NO STOP LOSS", self.chat("/order hold Bitcoin with 50 USDT"))
+        self.assertFalse(self.opened())
+        self.chat("yes", 1)
+        self.market.bid = D(1)
+        orders.check_exits(self.db, self.market)
+        self.assertEqual(self.opened()[0]["stop"], "off")
+        with patch.object(
+            bot,
+            "explain",
+            return_value="Hermes · simulation only\n/order hold BTC with 50 USDT",
+        ):
+            self.assertIn(
+                "No validated",
+                bot.respond("/draft buy BTC with 50 USDT", dict(updated=time.time())),
+            )
+
     def test_sell(self):
         self.chat("/order convert 100 USDT to Bitcoin SL 2%")
         self.chat("yes", 1)
@@ -136,7 +153,15 @@ class Manual(unittest.TestCase):
         with patch.object(
             bot, "explain", return_value="Hermes · simulation only\n" + BUY
         ):
-            self.assertIn(BUY, bot.respond("/draft buy BTC", dict(updated=time.time())))
+            self.assertIn(
+                "No validated", bot.respond("/draft buy BTC", dict(updated=time.time()))
+            )
+            self.assertEqual(
+                BUY,
+                bot.respond(
+                    "/draft buy BTC for 100 USDT SL 2% TP 5%", dict(updated=time.time())
+                ),
+            )
         self.assertIsNone(self.desk.pending)
         self.assertIn("INCOMPLETE", explain.build_prompt({"draft": "buy BTC"}))
         with patch.object(
@@ -145,6 +170,37 @@ class Manual(unittest.TestCase):
             self.assertIn(
                 "No validated", bot.respond("/draft buy BTC", dict(updated=time.time()))
             )
+
+    def test_async_draft_requires_owner_yes(self):
+        with (
+            patch.object(
+                bot, "explain", return_value="Hermes · simulation only\n" + BUY
+            ),
+            patch.object(
+                bot, "send", side_effect=lambda token, owner, text: self.send(text)
+            ),
+            patch.object(bot, "PAUSE") as pause,
+        ):
+            pause.exists.return_value = False
+            worker = bot.dispatch(
+                "fake",
+                "/draft Buy Bitcoin with 100 USDT stop 2% target 5%",
+                dict(updated=time.time(), owner=77),
+                None,
+                self.desk,
+                111,
+            )
+            worker.join(3)
+            self.assertFalse(self.opened())
+            self.assertIn("PAPER ONLY", self.replies[0])
+            self.chat("yes", 1)
+            self.assertTrue(self.opened())
+
+    def test_cancel_while_hermes_thinks(self):
+        generation = self.desk.begin_draft()
+        self.chat("/cancel")
+        self.desk.finish_draft(generation, 77, 1, BUY, self.send, lambda: False)
+        self.assertIsNone(self.desk.pending)
 
     def test_cache_refresh_and_stale(self):
         self.assertEqual(orders.parse(BUY)[0], "BTC")

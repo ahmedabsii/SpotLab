@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ TTL = 60
 DRIFT = D("0.0025")
 HELP = """Manual spot simulator · 1x
 /order buy BTC with 100 USDT stop loss 2% take profit 5%
+/order hold BTC with 100 USDT  (no stop or target)
 /order convert 100 USDT to BTC SL 2% TP 5%
 /order sell BTC  (entire manual position)
 /portfolio  Manual paper wallet
@@ -36,6 +38,9 @@ def symbol(s):
 
 def parse(text):
     text = " ".join(text.upper().split())
+    m = re.fullmatch(rf"/ORDER HOLD ({COIN}) WITH ({NUMBER}) USDT", text)
+    if m and D(m[2]) > 0:
+        return symbol(m[1]), D(m[2]), None, None
     m = re.fullmatch(rf"/ORDER SELL ({COIN})", text)
     if m:
         return symbol(m[1]), None, None, None
@@ -140,6 +145,7 @@ class Plan:
     stop: D | None
     target: D | None
     position: int | None
+    hold: bool = False
 
     def preview(self):
         gross = self.qty * self.price
@@ -149,7 +155,14 @@ class Plan:
             f"{side} {fmt(self.qty)} {self.base} at ~{fmt(self.price)} USDT",
             f"Value {fmt(gross)} USDT · estimated fee {fmt(gross * FEE)} USDT",
         ]
-        if self.budget:
+        if self.hold:
+            lines.extend(
+                [
+                    f"Max spend incl. fee {fmt(self.budget)} USDT",
+                    "HOLD · NO STOP LOSS · NO TAKE PROFIT. No automatic exit. Sell manually.",
+                ]
+            )
+        elif self.budget:
             lines.extend(
                 [
                     f"Max spend incl. fee {fmt(self.budget)} USDT",
@@ -170,7 +183,7 @@ class Plan:
 
 
 def connect(path):
-    db = sqlite3.connect(path, timeout=5)
+    db = sqlite3.connect(path, timeout=5, check_same_thread=False)
     db.row_factory = sqlite3.Row
     return db
 
@@ -228,10 +241,13 @@ def plan(db, owner, params, market, refresh=False):
     if budget is not None:
         qty = step(budget / (ask * (1 + FEE)), precision, ROUND_DOWN)
         price = ask
-        stop = step(ask * (1 - sl / 100), tick, ROUND_UP)
+        if sl is not None:
+            stop = step(ask * (1 - sl / 100), tick, ROUND_UP)
         if tp is not None:
             target = step(ask * (1 + tp / 100), tick, ROUND_DOWN)
-        if not 0 < stop < bid or (target is not None and target <= ask):
+        if (sl is not None and not 0 < stop < bid) or (
+            target is not None and target <= ask
+        ):
             raise Reject("Exit too close to the spread or tick size.")
     else:
         qty = D(current["qty"])
@@ -253,6 +269,7 @@ def plan(db, owner, params, market, refresh=False):
         stop,
         target,
         current["id"] if current else None,
+        hold=budget is not None and sl is None,
     )
 
 
@@ -277,8 +294,11 @@ def execute(db, owner, request, p):
             cost = p.qty * p.price * (1 + FEE)
             balance = cash(db, owner)
             if (
-                p.stop is None
-                or not 0 < p.stop < p.price
+                (
+                    p.hold
+                    and (p.stop is not None or p.sl is not None or p.target is not None)
+                )
+                or (not p.hold and (p.stop is None or not 0 < p.stop < p.price))
                 or not 0 < cost <= p.budget <= balance
             ):
                 raise Reject("Invalid protected purchase.")
@@ -290,7 +310,7 @@ def execute(db, owner, request, p):
                     fmt(p.qty),
                     fmt(p.price),
                     fmt(cost),
-                    fmt(p.stop),
+                    "off" if p.hold else fmt(p.stop),
                     fmt(p.target) if p.target else None,
                     time.time(),
                     request,
@@ -314,7 +334,9 @@ def execute(db, owner, request, p):
 
 
 def check_exits(db, market):
-    rows = db.execute("SELECT * FROM manual WHERE closed IS NULL").fetchall()
+    rows = db.execute(
+        "SELECT * FROM manual WHERE closed IS NULL AND stop != 'off'"
+    ).fetchall()
     for row in rows:
         try:
             bid, size, _, _ = market.book(row["base"] + "USDT")
@@ -346,9 +368,34 @@ class Desk:
         self.db = db
         initialize(db)
         self.market = market
+        self.lock = threading.Lock()
+        self.generation = 0
         self.pending = None
 
+    def begin_draft(self):
+        with self.lock:
+            self.pending = None
+            self.generation += 1
+            return self.generation
+
+    def finish_draft(self, generation, owner, request, command, send, paused):
+        with self.lock:
+            if generation != self.generation:
+                return
+            self._handle(owner, dict(text=command, message_id=request), send, paused)
+
     def handle(self, owner, msg, send, paused):
+        with self.lock:
+            if msg["text"].strip().split(maxsplit=1)[0].lower() in (
+                "/order",
+                "/pause",
+                "/cancel",
+                "no",
+            ):
+                self.generation += 1
+            return self._handle(owner, msg, send, paused)
+
+    def _handle(self, owner, msg, send, paused):
         text = msg["text"].strip()
         word = text.split(maxsplit=1)[0].lower() if text else ""
         if word == "/pause":
