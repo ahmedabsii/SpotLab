@@ -6,6 +6,16 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
+PROFILES = ("profile_d", "profile_e", "profile_b", "profile_c", "profile_a")
+
+
+def totals(values):
+    return dict(
+        closed=len(values),
+        wins=sum(x > 0 for x in values),
+        net=str(round(sum(values, D("0")), 4)),
+    )
+
 
 def snapshot(db, owner):
     data = {
@@ -14,27 +24,38 @@ def snapshot(db, owner):
         "paper": {},
         "channels": {},
         "open": [],
+        "by_channel": {key: {} for key in PROFILES},
+        "latest": {},
     }
     data["market"] = db.execute(
         "select pairs,books,updates,reconnects from health"
     ).fetchone()
     for name in ("conservative", "balanced", "aggressive"):
         rows = db.execute(
-            "select closed,pnl,pair,payload from trials where style=?", (name,)
+            "select closed,pnl,pair,payload,source,message from trials where style=?",
+            (name,),
         ).fetchall()
-        complete = [D(r[1]) for r in rows if r[0]]
-        data["paper"][name] = dict(
-            closed=len(complete),
-            wins=sum(x > 0 for x in complete),
-            net=str(round(sum(complete, D("0")), 4)),
-        )
-        for closed, _, pair, payload in rows:
+        complete = [r for r in rows if r[0] is not None]
+        data["paper"][name] = totals([D(r[1]) for r in complete])
+        for key in PROFILES:
+            data["by_channel"][key][name] = totals(
+                [D(r[1]) for r in complete if r[4] == key]
+            )
+        if complete:
+            _, pnl, _, _, source, mid = max(complete, key=lambda r: r[0])
+            fill = db.execute(
+                "SELECT reason FROM fills WHERE source=? AND message=? AND style=? ORDER BY at DESC,rowid DESC LIMIT 1",
+                (source, mid, name),
+            ).fetchone()
+            if fill:
+                data["latest"][name] = dict(reason=fill[0], net=str(round(D(pnl), 4)))
+        for closed, _, pair, payload, _, _ in rows:
             if not closed:
                 p = json.loads(payload)
                 data["open"].append(
                     f"{name} {pair} {p['side']} at {p['entry']}, left {p['left']}, SL {p['stop']}, next TP {p['targets'][p['step']]}"
                 )
-    for name in ("profile_d", "profile_e", "profile_b", "profile_c", "profile_a"):
+    for name in PROFILES:
         data["channels"][name] = dict(
             db.execute(
                 "select label,count(*) from samples where source=? and kind='post' group by label",

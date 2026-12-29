@@ -106,3 +106,7 @@ Created a private, sanitized repository. The server uses the original private co
 ## 16. Keep emergency exits separate from entry parsing
 
 Use a strict command linked to an original signal and persist its identity before simulating a close. This lets a publisher end an existing trade without allowing edits to create exposure. Revalidate the protective stop at the final entry boundary. The trade-off is that free-form warnings require human attention. See monitor/PAPER.md for examples and monitor/test_exits.py for replay tests.
+
+## 18. Owner questions about paper statistics
+
+Route /ask over the existing single-request Unix socket. Export strategy results per numbered channel and final exit summaries from the monitor. The controller keeps the name mapping local and sends only the question and selected statistics. Validate statistics again inside the worker. Use independent questions, no model tools, verified free access and no paid fallback. A separate thread prevents slow inference from blocking paper controls. See control/README.md for limits, examples and verification.

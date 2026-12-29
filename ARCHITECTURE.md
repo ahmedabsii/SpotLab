@@ -10,6 +10,6 @@ The experiment compares alternative exit allocations on the same simulated trade
 | Telegram listener | Selected channel updates | Timing aggregates and paper trials |
 | Price feed | Public catalog and best bid/ask | Short-lived price cache |
 | Controller | Owner commands in a private chat | Summary replies and pause flag |
-| Hermes worker | Three portfolios of numeric totals | Optional plain-language explanation |
+| Hermes worker | Owner question and selected paper statistics | Tool-free text response via a verified free model |
 
 No private channel IDs, production journals, SSH configuration or Telegram credentials belong in Git. The owner must provision their own credentials and use authorized feeds. The service cannot send an order to Bybit. Missing data, unsupported symbols and unclear instructions should lead to a skipped entry.

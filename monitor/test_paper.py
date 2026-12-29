@@ -160,6 +160,19 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.send()[2], "outside_range")
         self.assertEqual(self.count("trials"), 0)
 
+    def test_report_by_channel(self):
+        from summary import snapshot
+
+        self.send()
+        self.tick("106")
+        self.assertEqual(snapshot(self.db, 7)["latest"], {})
+        self.tick("94", 4)
+        d = snapshot(self.db, 7)
+        self.assertEqual(d["by_channel"]["profile_a"], d["paper"])
+        self.assertEqual(d["by_channel"]["profile_b"]["balanced"]["closed"], 0)
+        self.assertEqual(d["latest"]["balanced"]["reason"], "stop")
+        self.assertEqual(d["latest"]["balanced"]["net"], d["paper"]["balanced"]["net"])
+
     def test_snapshot_path(self):
         self.send()
         book(self.p, "116", "117", age=9)

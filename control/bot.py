@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -17,6 +18,7 @@ HELP = """SpotLab • paper trading
 /checks  Entry decisions
 /pause  Block new paper entries
 /resume  Allow new paper entries
+/ask <question>  Send your question and numbered paper stats to free Hermes via Nous
 /explain  Send aggregate closed results to free Hermes
 No real orders. Never send passwords or keys."""
 
@@ -39,8 +41,27 @@ def explain(paper):
         s.settimeout(65)
         s.connect("/run/spotlab-explain.sock")
         s.sendall(json.dumps(paper).encode() + b"\n")
-        output = s.makefile("rb").readline(16000)
+        output = s.makefile("rb").readline(40000)
         return json.loads(output)["answer"][:3500]
+
+
+def ask_payload(question, data):
+    # Keep identifiers, the pause flag and free-text position descriptions local.
+    channels = [
+        dict(
+            posts=sum(counts.values()),
+            candidates=counts.get("candidate", 0),
+            paper=data["by_channel"][key],
+        )
+        for key, counts in data["channels"].items()
+    ]
+    return dict(
+        question=question,
+        paper=data["paper"],
+        channels=channels,
+        latest=data["latest"],
+        open_count=len(data["open"]),
+    )
 
 
 def respond(command, data):
@@ -49,8 +70,16 @@ def respond(command, data):
     if command == "/pause":
         PAUSE.touch(mode=0o600, exist_ok=True)
         return "New paper entries paused. Open simulations continue to use their exits."
-    if time.time() - data["updated"] > 35:
+    if not 0 <= time.time() - data["updated"] <= 35:
         return "Monitor snapshot stale. Check the Oracle service."
+    parts = command.split(maxsplit=1)
+    if parts and parts[0] == "/ask":
+        if len(parts) != 2 or not 1 <= len(parts[1].strip()) <= 1000:
+            return "Use /ask followed by 1–1000 characters. Your question and paper stats go to Nous. Never send secrets."
+        try:
+            return explain(ask_payload(parts[1].strip(), data))
+        except Exception:
+            return "Free Hermes unavailable. Try later or use /results."
     if command == "/resume":
         PAUSE.unlink(missing_ok=True)
         return "New paper entries enabled. All signal checks still apply."
@@ -72,8 +101,8 @@ def respond(command, data):
         )
     if command == "/channels":
         return "\n".join(
-            f"{k} · {sum(v.values())} posts · {v.get('candidate', 0)} candidates"
-            for k, v in data["channels"].items()
+            f"C{i} {k} · {sum(v.values())} posts · {v.get('candidate', 0)} candidates"
+            for i, (k, v) in enumerate(data["channels"].items(), 1)
         )
     if command == "/explain":
         if not any(v["closed"] for v in data["paper"].values()):
@@ -98,10 +127,48 @@ def api(token, method, payload):
     return reply["result"]
 
 
+def send(token, owner, text):
+    api(
+        token,
+        "sendMessage",
+        dict(
+            chat_id=owner,
+            text=text,
+            protect_content=True,
+            link_preview_options={"is_disabled": True},
+        ),
+    )
+
+
+def answer(token, cmd, data):
+    try:
+        send(token, data["owner"], respond(cmd, data))
+    except Exception as e:
+        print("Hermes reply failed", type(e).__name__, flush=True)
+
+
+def dispatch(token, cmd, data, worker):
+    # Only the polling thread calls dispatch. Do not queue stale AI requests.
+    if cmd.split(maxsplit=1)[0] not in ("/ask", "/explain"):
+        send(token, data["owner"], respond(cmd, data))
+        return worker
+    if worker and worker.is_alive():
+        send(
+            token,
+            data["owner"],
+            "Hermes is answering another request. Please try again shortly.",
+        )
+        return worker
+    worker = threading.Thread(target=answer, args=(token, cmd, data), daemon=True)
+    worker.start()
+    return worker
+
+
 def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
     )
+    worker = None
     offset = 0
     while True:
         try:
@@ -119,17 +186,7 @@ def main():
                 cmd = msg.get("text", "").strip()
                 if not cmd.startswith("/"):
                     continue
-                text = respond(cmd, data)
-                api(
-                    token,
-                    "sendMessage",
-                    dict(
-                        chat_id=owner,
-                        text=text,
-                        protect_content=True,
-                        link_preview_options={"is_disabled": True},
-                    ),
-                )
+                worker = dispatch(token, cmd, data, worker)
         except Exception as e:
             print("Polling error", type(e).__name__, flush=True)
             time.sleep(5)
