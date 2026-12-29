@@ -120,6 +120,7 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         answer = '{"v":1,"kind":"trade","base":"BTC","side":"LONG","entry":["100"],"stop":"95","targets":["109"]}'
         self.assertEqual(self.p.jobs.finish(job["key"], answer), {"status": "verified"})
         self.assertEqual(self.p.jobs.finish(job["key"], answer), {})
+        self.assertIn("verified 1", self.l.report(1, self.src))
         self.assertEqual(
             self.db.execute("select count(*) from trials").fetchone()[0], 3
         )
