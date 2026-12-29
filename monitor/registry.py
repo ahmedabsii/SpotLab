@@ -66,6 +66,23 @@ class Registry:
             return {"message": "Owner mismatch."}
         op = req["op"]
         arg = req.get("arg", "").strip()
+        if op == "training":
+            return self.pipe.learning.work()
+        if op == "assessed":
+            match = re.fullmatch(r"([0-9]+) (pass|reject)", arg)
+            if match:
+                self.db.execute(
+                    "UPDATE layouts SET ai=? WHERE id=? AND ai='waiting'",
+                    (match[2], int(match[1])),
+                )
+            return {}
+        if op in ("validate", "examples", "relearn", "approve", "disable"):
+            message, confirm = self.pipe.learning.command(op, arg)
+            if not confirm:
+                return {"message": message}
+            token = secrets.token_hex(16)
+            self.ticket = (token, time.monotonic() + 180, None, op, arg)
+            return {"message": message, "ticket": token}
         if op == "apply":
             if not self.ticket or not secrets.compare_digest(self.ticket[0], arg):
                 return {"message": "Channel change expired or already applied."}
@@ -73,6 +90,8 @@ class Registry:
             self.ticket = None
             if time.monotonic() >= expiry:
                 return {"message": "Preview expired."}
+            if enable is None:
+                return {"message": self.pipe.learning.command(peer, title, True)[0]}
             return {"message": self.apply(enable, peer, title)}
         if op == "findchannel":
             matches = []
@@ -134,9 +153,7 @@ class Registry:
             title = row[1]
         code = f"C{row[0]}" if row else "new"
         mode = (
-            "Original automatic paper profile"
-            if row and row[2] in PROFILES[2:]
-            else "Review only, no automatic entries"
+            "Auto-scan up to 200 recent posts locally. New formats need paper approval"
         )
         detail = (
             mode + ". Future posts only. Review and caption settings apply."
@@ -169,6 +186,8 @@ class Registry:
                 (code, peer, source, title, since),
             )
         self.reload()
+        if self.pipe.learning:
+            self.pipe.learning.reset(source, enable)
         if not enable:
             for key in list(self.pipe.waiting):
                 if key[0] == source:

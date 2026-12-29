@@ -41,7 +41,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = connect(":memory:")
         self.addCleanup(self.db.close)
-        self.p = Pipeline(self.db)
+        self.p = Pipeline(self.db, fixture=True)
         self.p.owner = 11
         self.seed = {-1009000000000 - i: k for i, k in enumerate(PROFILES, 1)}
         self.client = Fake(self.seed)

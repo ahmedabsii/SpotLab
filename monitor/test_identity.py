@@ -14,7 +14,7 @@ class Identity(unittest.TestCase):
     def test_unknown_and_wrong_market(self):
         db = connect(":memory:")
         self.addCleanup(db.close)
-        p = Pipeline(db)
+        p = Pipeline(db, fixture=True)
         market(p)
         book(p)
         self.assertEqual(

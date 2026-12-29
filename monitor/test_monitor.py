@@ -103,7 +103,7 @@ class Tests(unittest.TestCase):
     def test_duplicates(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE samples(source,message,kind)")
-        p = Pipeline(db)
+        p = Pipeline(db, fixture=True)
         m = SimpleNamespace(
             raw_text=B,
             date=datetime.now(timezone.utc),
@@ -129,7 +129,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
         client = TelegramClient(MemorySession(), 1, "0" * 32)
         db = connect(":memory:")
-        pipe = Pipeline(db)
+        pipe = Pipeline(db, fixture=True)
         register(client, db, pipe)
         from test_paper import book, market
 
