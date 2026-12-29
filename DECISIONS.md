@@ -110,3 +110,9 @@ Use a strict command linked to an original signal and persist its identity befor
 ## 18. Owner questions about paper statistics
 
 Route /ask over the existing single-request Unix socket. Export strategy results per numbered channel and final exit summaries from the monitor. The controller keeps the name mapping local and sends only the question and selected statistics. Validate statistics again inside the worker. Use independent questions, no model tools, verified free access and no paid fallback. A separate thread prevents slow inference from blocking paper controls. See control/README.md for limits, examples and verification.
+
+## 20–22. Owner approvals, paper wallet and optional analysis
+
+The owner chooses paper first. No exchange account or private API permission is required. Manual holdings use an explicit separate verb. All other purchases require a stop. The model never receives confirmation authority. Telegram binds approval to the owner, current preview, reply ID and deadline. A separate wallet avoids biasing the existing channel comparison.
+
+Keep unparsed analysis out of automated admission. Source selection, review budget, caption disclosure, cooldown, stop distance, reward/risk, confirmation window and drift are editable from the private command menu. Analysis levels use a recent public range as a testable heuristic. Do not represent them as publisher instructions. The model may decline. The full flow, privacy limits and examples are in control/README.md.
