@@ -95,6 +95,14 @@ def recognize(m):
     body = m.raw_text or ""
     if not eligible(m) or not body or len(body) > 2000 or unsafe(body):
         return None
+    # Decorative icons are allowed only at field boundaries. Never join ticker fragments.
+    body = re.sub(
+        r"(?m)^[ \t]*[🔹🔸📊🔴🟢💵💰🟩🟥📍⚙📌🎯🔻🔺⚡🔥🚀🔵🟡💎📈📉💲🔘➡🛑✅💸🪙🧿🔰⭐📣🏆🪫📥💥🔔📎💹🔐🔑🔶🟠🔱🟣⚪💠🟨🛡💼📤🔊🧨❗🏁💫⏺🔽🔼✔\ufe0f]+[ \t]*",
+        "",
+        body,
+    )
+    body = re.sub(r"(?m)^[‼〽⚠❗]\ufe0f? *(?=LEVERAGE *:)", "", body, flags=re.I)
+    body = re.sub(r"(?m)^[⛔❌]\ufe0f? *(?=(?:STOP LOSS|SL) *:)", "", body, flags=re.I)
     text = body.upper().translate(str.maketrans("–—−", "---"))
     text = re.sub(r"[🔥⚡🚀🟩🟥📈📉✅🎯🛑🔴🟢🔹🔸💰📍📌➖🔻🔺❗⚠️💎📊\ufe0f]", " ", text)
     text = re.sub(r"[\u064b-\u065f]", "", text)

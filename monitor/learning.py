@@ -3,10 +3,64 @@
 import asyncio
 import re
 import time
+import unicodedata
 
 from templates import eligible, recognize
 
 WINDOW = 200
+
+
+def missed(m):
+    text = m.raw_text or ""
+    if m.fwd_from:
+        return "forward"
+    if m.reply_to:
+        return "reply"
+    if getattr(m, "edit_date", None):
+        return "previously_edited"
+    if not eligible(m):
+        return "formatting"
+    if not text.strip():
+        return "no_text"
+    if re.search(
+        r"\b(?:HIT|REACHED|CLOSED|FILLED|ACHIEVED|UPDATE|CANCELLED)\b", text, re.I
+    ):
+        return "update"
+    if re.search(r"\bANALYSIS\b", text, re.I):
+        return "analysis"
+    if re.search(r"\b(?:FUTURES?|PERPETUALS?|PERP)\b", text, re.I):
+        return "wrong_market"
+    if re.search(r"\b(?:SL|STOP LOSS) *: *(?:ABOVE|BELOW|UNDER|OVER)\b", text, re.I):
+        return "relative_stop"
+    if re.search(r"\b(?:ENTRY|STOP LOSS|SL|TARGETS?)\b", text, re.I):
+        return "unmatched_ticket"
+    return "other"
+
+
+def masked_shape(m):
+    # Only diagnostic field names, placeholders and punctuation, never the underlying caption.
+    allowed = set(
+        "SIGNAL ID COIN SYMBOL LONG SHORT USDT SWING TYPE ENTRY ENTRY ZONE RANGE PRICE TARGET TARGETS STOP LOSS DIRECTION TP SL LEVERAGE MARKET SCALP TRADE TAKE PROFIT BUY SELL AT ANALYSIS HIT UPDATE X BELOW ABOVE UNDER OVER AROUND APPROX NEAR AT ON CROSS ISOLATED SPOT FUTURES MID TERM SHORT LONG HIGH RISK EXCHANGE BINANCE BYBIT LEVERAGED DCA OPEN CLOSE CLOSING WEEKLY DAILY ABOVE BELOW IF AFTER BREAKOUT WAIT MARKET CURRENT CMP HOLD X TARGETS MOON MORE OR AND TYPE SCALPING SCALP".split()
+    )
+    text = unicodedata.normalize("NFKC", (m.raw_text or "")[:1200]).upper()
+
+    def mask(match):
+        token = match[0]
+        if token in allowed:
+            return token
+        if token.isnumeric():
+            return "N"
+        if (
+            len(token) == 1
+            and unicodedata.category(token) in ("So", "Po", "Sm", "Sk", "Mn")
+            and not token.isascii()
+        ):
+            return f"<U+{ord(token):X}>"
+        if token.isalpha():
+            return "?"
+        return token if token in "\n :#$/|%()-.=–—+" else "_"
+
+    return re.sub(r"[^\W\d_]+|\d+|.", mask, text, flags=re.S)[:400]
 
 
 class Learning:
@@ -89,15 +143,9 @@ class Learning:
             if origin == "live" and not -1 <= time.time() - m.date.timestamp() <= 300:
                 status = "stale"
         else:
-            text = m.raw_text or ""
-            if not eligible(m):
-                status = "excluded"
-            elif not text.strip():
-                status = "no_text"
-            elif re.search(r"\b(?:ENTRY|STOP LOSS|SL|TARGETS?)\b", text, re.I):
-                status = "unmatched_ticket"
-            else:
-                status = "other"
+            status = missed(m)
+            if status == "unmatched_ticket":
+                detail = masked_shape(m)
         self.db.execute(
             "INSERT INTO observations VALUES(?,?,?,?,?,?)",
             (*key, origin, status, fid, detail),

@@ -73,6 +73,14 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertIsNone(recognize(msg(bad)), bad)
 
+    def test_decorated_ticket_and_relative_stops(self):
+        ticket = "🔱 #BTC\n🟢 LONG\n‼️ Leverage: 10x\n✅ Entry Range: 100\n🔥 Target 1 - 105\n⛔️ Stop Loss: 95"
+        s = recognize(msg(ticket))[1]
+        self.assertEqual((s.pair, s.leverage), ("BTCUSDT", 3))
+        self.assertIsNone(recognize(msg(ticket.replace("95", "below 95"))))
+        self.assertIsNone(recognize(msg(ticket.replace("#BTC", "#BT🔥C"))))
+        self.assertIsNone(recognize(msg(ticket + "\nBinance futures")))
+
     async def test_approval(self):
         await self.scan()
         self.assertEqual(self.l.counts(1), (3, 0))
