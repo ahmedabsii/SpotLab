@@ -56,6 +56,7 @@ flowchart LR
 - [Signal filters](monitor/signals.py) separate new trade tickets from replies, analysis and unsupported formats. Three profiles are eligible. Two remain review-only.
 - [WebSocket cache](monitor/market.py) tracks both retrieval cost and quote age. A fast lookup can still return an old quote.
 - [Sizing](monitor/sizing.py) enforces a 3× entry ceiling and a planned risk budget. [Exit accounting](monitor/paper.py) records partial fills, estimated fees and borrowing costs.
+- [Automatic format validation](control/README.md#automatic-format-validation) starts in shadow. Inspect /validate and /examples before approving any paper automation.
 - [Manage monitored channels](control/README.md#manage-monitored-channels) with /channels, /findchannel, /addchannel and /removechannel.
 - [Control bot](control/README.md) accepts the owner's private commands. Use `/ask How are the three strategies performing?` for a read-only answer from free Hermes. Tools are disabled. See [manual paper orders and analysis reviews](control/README.md#manual-paper-orders-and-analysis-reviews) for /draft, /order, /portfolio and /settings.
 - [Experiment guide](monitor/PAPER.md) covers limitations, costs and restart behavior. [Decision log](DECISIONS.md) records the reasoning and measured timings.

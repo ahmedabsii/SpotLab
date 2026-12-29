@@ -16,9 +16,11 @@ To check service status and logs on the VM use
 
 A heartbeat updates every 10 seconds. The market update counter is cumulative since process start. A fresh book is a bid/ask snapshot no more than four seconds old. Compare two reports to verify that updates are increasing. A fresh heartbeat alone does not prove Telegram is delivering posts. No posts means there is no sample, not zero latency.
 
-The timing database uses Telegram's whole-second post timestamp and Oracle wall time at the start of the handler. For observed difference d, the reported interval is max(0,d−1) through d seconds assuming aligned clocks and truncated timestamps. Negative readings are listed separately. The median uses all nonnegative posts per channel. Nearest-rank p95 appears after 20 samples. This includes news and individual album items, excludes edits, and does not measure phone upload, order acknowledgment or fills. A late update after a reconnect can increase the measured delay. There is no intentional history import or gap recovery.
+The timing database uses Telegram's whole-second post timestamp and Oracle wall time at the start of the handler. For observed difference d, the reported interval is max(0,d−1) through d seconds assuming aligned clocks and truncated timestamps. Negative readings are listed separately. The median uses all nonnegative posts per channel. Nearest-rank p95 appears after 20 samples. This includes news and individual album items, excludes edits, and does not measure phone upload, order acknowledgment or fills. A late update after a reconnect can increase the measured delay. History used by the isolated format audit does not count toward live latency.
 
 ## Follow a post through the code
+
+The live listener now gates all automatic paper entries on [per-format approval](../control/README.md#automatic-format-validation). The original profiles below describe supported syntax only.
 
 1. channels.json maps **marked Telethon IDs** to the five stable profiles. Changing folder order cannot add a new channel. Telegram login still gives access to the whole account. Application filters restrict processing to the selected IDs.
 2. listener.py records the receive time before classifying text. Telethon delivers the current message body or caption without downloading the attached photo. Other chats are filtered out. The listener sends no chat messages and does not mark posts read.
