@@ -78,6 +78,15 @@ class Tests(unittest.TestCase):
 
 
 class Formats(unittest.TestCase):
+    def test_fictional_example(self):
+        example = explain.fictional(
+            "#<ASSET> <SIDE>\nENTRY: <N>-<N>\nTARGET <N>: <N>\nTARGET <N>: <N>\nSTOP LOSS: <N>"
+        )
+        self.assertIn("#DEMO LONG", example)
+        self.assertIn("TARGET 2: 104", example)
+        self.assertNotIn("<N>", example)
+        self.assertIn("STOP LOSS: 95", example)
+
     def test_template_prompt(self):
         self.assertIn(
             "PASS",
