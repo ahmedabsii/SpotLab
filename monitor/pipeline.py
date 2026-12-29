@@ -143,11 +143,15 @@ class Pipeline:
         if result:
             return result
         label, s = parse(
-            source, m.raw_text or "", bool(m.reply_to), bool(m.fwd_from), kind == "edit"
+            "profile_d" if source.startswith("extra_") else source,
+            m.raw_text or "",
+            bool(m.reply_to),
+            bool(m.fwd_from),
+            kind == "edit",
         )
         if not s:
             return label, None, None
-        if source in ("profile_d", "profile_e"):
+        if source in ("profile_d", "profile_e") or source.startswith("extra_"):
             return "channel_review", s.pair, None
         if not explicit(source, m.raw_text) or getattr(m, "edit_date", None):
             return "template_review", s.pair, None

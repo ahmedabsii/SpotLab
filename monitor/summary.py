@@ -18,13 +18,27 @@ def totals(values):
 
 
 def snapshot(db, owner):
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracked'"
+    ).fetchone():
+        profiles = {
+            source: dict(code=code, title=title)
+            for source, code, title in db.execute(
+                "SELECT source,code,title FROM tracked WHERE active=1 ORDER BY code"
+            )
+        }
+    else:
+        profiles = {
+            name: dict(code=i, title=name) for i, name in enumerate(PROFILES, 1)
+        }
     data = {
+        "tracked": profiles,
         "owner": owner,
         "updated": int(time.time()),
         "paper": {},
         "channels": {},
         "open": [],
-        "by_channel": {key: {} for key in PROFILES},
+        "by_channel": {key: {} for key in profiles},
         "latest": {},
     }
     data["market"] = db.execute(
@@ -37,7 +51,7 @@ def snapshot(db, owner):
         ).fetchall()
         complete = [r for r in rows if r[0] is not None]
         data["paper"][name] = totals([D(r[1]) for r in complete])
-        for key in PROFILES:
+        for key in profiles:
             data["by_channel"][key][name] = totals(
                 [D(r[1]) for r in complete if r[4] == key]
             )
@@ -55,7 +69,7 @@ def snapshot(db, owner):
                 data["open"].append(
                     f"{name} {pair} {p['side']} at {p['entry']}, left {p['left']}, SL {p['stop']}, next TP {p['targets'][p['step']]}"
                 )
-    for name in PROFILES:
+    for name in profiles:
         data["channels"][name] = dict(
             db.execute(
                 "select label,count(*) from samples where source=? and kind='post' group by label",

@@ -1,0 +1,207 @@
+"""The Telegram session stays in the monitor. The controller can only manage broadcast filters."""
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import time
+import unicodedata
+from pathlib import Path
+
+from summary import PROFILES, publish
+
+
+def clean(title):
+    return " ".join(
+        "".join(ch for ch in title if unicodedata.category(ch)[0] != "C").split()
+    )[:72]
+
+
+class Registry:
+    def __init__(self, db, pipe, client, seed):
+        self.db, self.pipe, self.client = db, pipe, client
+        self.ticket = None
+        db.execute("""CREATE TABLE IF NOT EXISTS tracked(
+          code INTEGER PRIMARY KEY, peer INTEGER UNIQUE NOT NULL, source TEXT UNIQUE NOT NULL,
+          title TEXT NOT NULL, active INTEGER NOT NULL, since INTEGER NOT NULL)""")
+        if not db.execute("SELECT 1 FROM tracked").fetchone():
+            codes = list(PROFILES) + sorted(set(seed.values()) - set(PROFILES))
+            db.execute("BEGIN")
+            try:
+                for peer, source in seed.items():
+                    db.execute(
+                        "INSERT INTO tracked VALUES(?,?,?,?,1,0)",
+                        (codes.index(source) + 1, peer, source, source),
+                    )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        self.reload()
+
+    def reload(self):
+        self.active = {
+            peer: (source, since)
+            for peer, source, since in self.db.execute(
+                "SELECT peer,source,since FROM tracked WHERE active=1"
+            )
+        }
+
+    async def joined(self):
+        async for dialog in self.client.iter_dialogs():
+            entity = dialog.entity
+            if not getattr(entity, "broadcast", False) or getattr(
+                entity, "left", False
+            ):
+                continue
+            yield (
+                dialog.id,
+                clean(dialog.name or "Untitled"),
+                getattr(entity, "username", None) or "",
+            )
+
+    async def handle(self, req):
+        if req["owner"] != self.pipe.owner:
+            return {"message": "Owner mismatch."}
+        op = req["op"]
+        arg = req.get("arg", "").strip()
+        if op == "apply":
+            if not self.ticket or not secrets.compare_digest(self.ticket[0], arg):
+                return {"message": "Channel change expired or already applied."}
+            _, expiry, enable, peer, title = self.ticket
+            self.ticket = None
+            if time.monotonic() >= expiry:
+                return {"message": "Preview expired."}
+            return {"message": self.apply(enable, peer, title)}
+        if op == "findchannel":
+            matches = []
+            async for peer, title, username in self.joined():
+                if arg.casefold() in f"{title} @{username}".casefold():
+                    extra = f" @{username}" if username else ""
+                    matches.append(
+                        f"{title}{extra} · {peer}"
+                        + (" · tracked" if peer in self.active else "")
+                    )
+                    if len(matches) == 12:
+                        break
+            return {
+                "message": "Joined broadcast channels · first 12 matches\n"
+                + "\n".join(matches or ["No matching channel."])
+                + "\nUse /addchannel followed by the numeric ID or @username. Narrow with /findchannel name."
+            }
+        if op not in ("addchannel", "removechannel"):
+            raise ValueError()
+        enable = op == "addchannel"
+        self.ticket = None
+        ref = re.fullmatch(r"[cC]([1-9][0-9]{0,8})", arg)
+        if ref:
+            row = self.db.execute(
+                "SELECT peer FROM tracked WHERE code=?", (int(ref[1]),)
+            ).fetchone()
+            if not row:
+                return {"message": "Unknown code. See /channels."}
+            arg = str(row[0])
+        if enable:
+            handle = re.fullmatch(
+                r"(?:@|(?:https?://)?t\.me/)([A-Za-z0-9_]{4,32})/?", arg, re.I
+            )
+            if not (handle or re.fullmatch(r"-100[0-9]{5,14}", arg)):
+                return {
+                    "message": "Use /addchannel @username, a joined channel ID or a removed C code. Try /findchannel name."
+                }
+            async for peer, title, username in self.joined():
+                if str(peer) == arg or (
+                    handle and username.lower() == handle[1].lower()
+                ):
+                    break
+            else:
+                return {
+                    "message": "No joined broadcast channel matched. Join in Telegram first, then use /findchannel name."
+                }
+            if peer in self.active:
+                return {"message": "Already tracking this channel."}
+        else:
+            if not ref:
+                return {"message": "Use /removechannel C1 with a code from /channels."}
+            if int(arg) not in self.active:
+                return {"message": "Already removed."}
+            peer = int(arg)
+        row = self.db.execute(
+            "SELECT code,title,source FROM tracked WHERE peer=?", (peer,)
+        ).fetchone()
+        if not enable:
+            title = row[1]
+        code = f"C{row[0]}" if row else "new"
+        mode = (
+            "Original automatic paper profile"
+            if row and row[2] in PROFILES[2:]
+            else "Review only, no automatic entries"
+        )
+        detail = (
+            mode + ". Future posts only. Review and caption settings apply."
+            if enable
+            else "Stops monitoring including publisher exits. Price stops and targets continue. History stays."
+        )
+        token = secrets.token_hex(16)
+        self.ticket = (token, time.monotonic() + 180, enable, peer, title)
+        return {
+            "message": f"{'Track' if enable else 'Remove'} {code} · {title} ({peer})?\n{detail}",
+            "ticket": token,
+        }
+
+    def apply(self, enable, peer, title):
+        row = self.db.execute(
+            "SELECT code,source FROM tracked WHERE peer=?", (peer,)
+        ).fetchone()
+        since = int(time.time()) + 1
+        if row:
+            code, source = row
+            self.db.execute(
+                "UPDATE tracked SET active=?,since=?,title=? WHERE peer=?",
+                (int(enable), since, title, peer),
+            )
+        else:
+            code = self.db.execute("SELECT MAX(code) FROM tracked").fetchone()[0] + 1
+            source = f"extra_{code}"
+            self.db.execute(
+                "INSERT INTO tracked VALUES(?,?,?,?,1,?)",
+                (code, peer, source, title, since),
+            )
+        self.reload()
+        if not enable:
+            for key in list(self.pipe.waiting):
+                if key[0] == source:
+                    self.pipe.waiting.pop(key)
+                    self.db.execute(
+                        "UPDATE checks SET status='channel_removed' WHERE source=? AND message=?",
+                        key,
+                    )
+            self.pipe.leads = {
+                key: v for key, v in self.pipe.leads.items() if key[0] != source
+            }
+        publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))
+        return f"C{code} · {title} {'tracked' if enable else 'removed'}. {len(self.active)} active. See /channels."
+
+    async def serve(self, reader, writer):
+        try:
+            try:
+                req = json.loads(await asyncio.wait_for(reader.readline(), 3))
+                result = await asyncio.wait_for(self.handle(req), 25)
+            except Exception as exc:
+                print("Channel management error", type(exc).__name__, flush=True)
+                result = {
+                    "message": "Channel request unavailable. Check /channels before retrying."
+                }
+            writer.write(json.dumps(result, ensure_ascii=False).encode() + b"\n")
+            await writer.drain()
+        finally:
+            writer.close()
+
+    async def start(self):
+        path = Path(os.environ["SPOTLAB_VIEW"]).with_name("channels.sock")
+        if path.is_socket():
+            path.unlink()
+        server = await asyncio.start_unix_server(self.serve, path=path, limit=2048)
+        path.chmod(0o660)
+        return server

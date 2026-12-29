@@ -31,9 +31,7 @@ if h:
         "catalog age seconds",
         h[6],
     )
-for source in json.loads(
-    Path(__file__).with_name("channels.json").read_text()
-).values():
+for (source,) in db.execute("SELECT source FROM tracked WHERE active=1 ORDER BY code"):
     rows = list(
         db.execute(
             "SELECT received-stamp,received FROM samples WHERE source=? AND kind='post'",
