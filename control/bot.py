@@ -3,10 +3,15 @@
 import json
 import os
 import socket
+import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+# The systemd service uses Python isolated mode. Import only from its admin-owned directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import orders
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
@@ -18,6 +23,10 @@ HELP = """SpotLab • paper trading
 /checks  Entry decisions
 /pause  Block new paper entries
 /resume  Allow new paper entries
+/draft <request>  Ask free Hermes for a suggested order command
+/order  Manual paper order examples
+/portfolio  Manual paper wallet
+/cancel  Clear manual preview
 /ask <question>  Send your question and numbered paper stats to free Hermes via Nous
 /explain  Send aggregate closed results to free Hermes
 No real orders. Never send passwords or keys."""
@@ -73,6 +82,21 @@ def respond(command, data):
     if not 0 <= time.time() - data["updated"] <= 35:
         return "Monitor snapshot stale. Check the Oracle service."
     parts = command.split(maxsplit=1)
+    if parts and parts[0] == "/draft":
+        if len(parts) != 2 or not 1 <= len(parts[1]) <= 1000:
+            return "Example: /draft Buy 100 USDT of Bitcoin with 2% stop loss and 5% take profit. Sends text to Nous."
+        try:
+            answer = explain({"draft": parts[1]})
+            if not answer.startswith("Hermes · simulation only\n"):
+                return answer
+            command = answer.split("\n", 1)[1].strip()
+            orders.parse(command)
+            return (
+                "Hermes suggestion only. Check every value and send this command separately to preview it.\n"
+                + command
+            )
+        except Exception:
+            return "No validated suggestion. Include asset, USDT amount and stop percentage. See /order."
     if parts and parts[0] == "/ask":
         if len(parts) != 2 or not 1 <= len(parts[1].strip()) <= 1000:
             return "Use /ask followed by 1–1000 characters. Your question and paper stats go to Nous. Never send secrets."
@@ -128,7 +152,7 @@ def api(token, method, payload):
 
 
 def send(token, owner, text):
-    api(
+    return api(
         token,
         "sendMessage",
         dict(
@@ -149,7 +173,7 @@ def answer(token, cmd, data):
 
 def dispatch(token, cmd, data, worker):
     # Only the polling thread calls dispatch. Do not queue stale AI requests.
-    if cmd.split(maxsplit=1)[0] not in ("/ask", "/explain"):
+    if cmd.split(maxsplit=1)[0] not in ("/ask", "/explain", "/draft"):
         send(token, data["owner"], respond(cmd, data))
         return worker
     if worker and worker.is_alive():
@@ -168,6 +192,8 @@ def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
     )
+    desk = orders.Desk(orders.connect(orders.DB), orders.Market())
+    threading.Thread(target=orders.watch, args=(orders.DB,), daemon=True).start()
     worker = None
     offset = 0
     while True:
@@ -184,6 +210,10 @@ def main():
                 if not allowed(msg, owner, time.time()):
                     continue
                 cmd = msg.get("text", "").strip()
+                if cmd and desk.handle(
+                    owner, msg, lambda body: send(token, owner, body), PAUSE.exists
+                ):
+                    continue
                 if not cmd.startswith("/"):
                     continue
                 worker = dispatch(token, cmd, data, worker)

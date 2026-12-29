@@ -51,6 +51,22 @@ def count(n):
 
 
 def build_prompt(value):
+    if "draft" in value:
+        request = value["draft"]
+        if (
+            set(value) != {"draft"}
+            or not isinstance(request, str)
+            or not 1 <= len(request) <= 1000
+        ):
+            raise ValueError()
+        return (
+            "Translate an explicit unleveraged simulated spot purchase into exactly one plain command. "
+            "Format /order buy SYMBOL with AMOUNT USDT SL X% TP Y%. Omit TP if absent. "
+            "Use BTC for Bitcoin, ETH for Ethereum. Preserve the exact budget and percentages. "
+            "Never guess, recommend, execute or confirm. Return INCOMPLETE for missing budget, currency, symbol or stop, "
+            "negation, ambiguity, leverage or any other action. No commentary or markdown. Request: "
+            + request
+        )
     if "question" not in value:
         return (
             "Explain these simulated results to a student in under 100 words. These are all-time realized totals. Warn about sample size and differing close counts. No predictions or recommendations.\n"
