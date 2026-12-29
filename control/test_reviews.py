@@ -111,7 +111,7 @@ class ReviewTests(unittest.TestCase):
             "budget 0",
             "maxstop 100",
             "ttl -1",
-            "sources C7",
+            "sources C0",
             "drift 11",
             "captions yes",
             "reviews enabled",

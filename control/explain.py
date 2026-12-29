@@ -114,7 +114,7 @@ def build_prompt(value):
         not isinstance(q, str)
         or not q.strip()
         or len(q) > 1000
-        or len(value["channels"]) != 5
+        or not isinstance(value["channels"], list)
     ):
         raise ValueError()
     lines = [
@@ -137,7 +137,8 @@ def build_prompt(value):
         lines.append(
             f"Last close {name}: final exit {item['reason']}, whole trade net {item['net']} virtual USDT."
         )
-    for i, channel in enumerate(value["channels"], 1):
+    for channel in value["channels"]:
+        i = count(channel["code"])
         lines.append(
             f"C{i}: last 30 days {count(channel['posts'])} posts and {count(channel['candidates'])} candidates. All-time closed results:"
         )

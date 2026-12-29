@@ -13,6 +13,7 @@ from pathlib import Path
 
 # The systemd service uses Python isolated mode. Import only from its admin-owned directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import channel_admin
 import orders
 import reviews
 
@@ -23,7 +24,10 @@ HELP = """SpotLab • paper trading
 /status  Monitor health
 /results  Closed trials after modeled costs
 /open  Simulated positions
-/channels  Last 30 days
+/channels  Tracked channels and stable codes
+/findchannel  Search your joined broadcast channels by name
+/addchannel  Track a joined channel by username or ID
+/removechannel  Stop tracking a channel by its C code
 /checks  Entry decisions
 /pause  Block new paper entries
 /resume  Allow new paper entries
@@ -62,11 +66,12 @@ def ask_payload(question, data):
     # Keep identifiers, the pause flag and free-text position descriptions local.
     channels = [
         dict(
+            code=data.get("tracked", {}).get(key, {}).get("code", i),
             posts=sum(counts.values()),
             candidates=counts.get("candidate", 0),
             paper=data["by_channel"][key],
         )
-        for key, counts in data["channels"].items()
+        for i, (key, counts) in enumerate(data["channels"].items(), 1)
     ]
     return dict(
         question=question,
@@ -143,11 +148,8 @@ def respond(command, data):
             if data["checks"]
             else "No public entry checks yet."
         )
-    if command == "/channels":
-        return "\n".join(
-            f"C{i} {k} · {sum(v.values())} posts · {v.get('candidate', 0)} candidates"
-            for i, (k, v) in enumerate(data["channels"].items(), 1)
-        )
+    if parts and parts[0] == "/channels":
+        return channel_admin.listing(command, data)
     if command == "/explain":
         if not any(v["closed"] for v in data["paper"].values()):
             return "No completed simulations to explain yet. No AI request made."

@@ -40,7 +40,9 @@ def change(text):
     _, key, val = parts
     if key in ("reviews", "captions") and val in ("on", "off"):
         return key, val
-    if key == "sources" and re.fullmatch(r"all|c[1-5](?:,c[1-5]){0,4}", val):
+    if key == "sources" and re.fullmatch(
+        r"all|c[1-9][0-9]{0,8}(?:,c[1-9][0-9]{0,8}){0,99}", val
+    ):
         return key, val
     if key in LIMITS and re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", val):
         low, high, _ = LIMITS[key]
@@ -55,7 +57,7 @@ def show(cfg):
     lines = [
         "Paper settings · /settings budget 50",
         "Reply yes to a change preview to save it.",
-        "AI reviews only · /channels maps C1–C5",
+        "AI reviews only · /channels shows active codes",
     ]
     for name, value in cfg.items():
         if name in LIMITS:

@@ -7,7 +7,7 @@ COPY monitor/requirements.txt monitor/
 RUN python -m pip install --no-cache-dir -r monitor/requirements.txt && python -m pip check
 COPY spotlab.py test_spotlab.py settings.json ./
 COPY monitor/*.py monitor/settings.json monitor/channels.json monitor/
-COPY control/bot.py control/explain.py control/test_control.py control/orders.py control/test_orders.py control/reviews.py control/test_reviews.py control/preferences.py control/
+COPY control/bot.py control/explain.py control/test_control.py control/orders.py control/test_orders.py control/reviews.py control/test_reviews.py control/preferences.py control/channel_admin.py control/test_channel_admin.py control/
 COPY verify.sh ./
 USER 10001:10001
 CMD ["python","monitor/demo.py"]
