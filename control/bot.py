@@ -59,13 +59,26 @@ def allowed(msg, owner, now):
     )
 
 
+# The shared systemd socket accepts one worker at a time. Its last output
+# descriptor closes at process exit, after the final JSON line has been sent.
+MODEL_SLOT = threading.Lock()
+
+
 def explain(paper):
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(65)
-        s.connect("/run/spotlab-explain.sock")
-        s.sendall(json.dumps(paper).encode() + b"\n")
-        output = s.makefile("rb").readline(40000)
-        return json.loads(output)["answer"][:3500]
+    if not MODEL_SLOT.acquire(timeout=3):
+        raise TimeoutError("Hermes busy")
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(65)
+            s.connect("/run/spotlab-explain.sock")
+            s.sendall(json.dumps(paper).encode() + b"\n")
+            with s.makefile("rb") as stream:
+                output = stream.read(40000)
+            return json.loads(output)["answer"][:3500]
+    finally:
+        # Allow systemd to reap the old instance before the next connect.
+        time.sleep(0.5)
+        MODEL_SLOT.release()
 
 
 def ask_payload(question, data):
