@@ -1,10 +1,12 @@
 import asyncio
 import json
+import re
 import time
 from decimal import Decimal as D
 from pathlib import Path
 
 from exits import protected, request
+from interpret import Jobs, caption
 from learning import Learning
 from market import Feed
 from paper import Paper
@@ -18,6 +20,7 @@ class Pipeline:
         self.waiting = {}
         self.leads = {}
         self.db = db
+        self.jobs = Jobs(self)
         if fixture and db.execute("PRAGMA database_list").fetchone()[2]:
             raise ValueError("Fixture replay requires a memory database")
         self.learning = None if fixture else Learning(self)
@@ -148,6 +151,9 @@ class Pipeline:
         return result
 
     def classify(self, source, m, kind, wall):
+        if kind == "edit":
+            self.jobs.expire(source, m.id)
+
         found = None
         if self.learning:
             found = self.learning.observe(
@@ -155,6 +161,7 @@ class Pipeline:
             )
         result = request(self, source, m, kind, wall)
         if result:
+            self.jobs.expire(source)
             return result
         label, s = parse(
             "profile_d" if source.startswith("extra_") else source,
@@ -165,6 +172,22 @@ class Pipeline:
         )
         if self.learning:
             if not found:
+                if (
+                    kind == "post"
+                    and not paused()
+                    and -1 <= wall - m.date.timestamp() <= 120
+                    and caption(m)
+                    and re.search(r"\b(?:SL|STOP[ -]?LOSS)\b", m.raw_text, re.I)
+                    and re.search(
+                        r"\b(?:ENTRY|LONG|SHORT|BUY|SELL)\b", m.raw_text, re.I
+                    )
+                    and not self.db.execute(
+                        "SELECT 1 FROM samples WHERE source=? AND message=?",
+                        (source, m.id),
+                    ).fetchone()
+                ):
+                    self.jobs.add(source, m, wall)
+                    return "interpret_review", None, None
                 return (
                     (label, None, None) if not s else ("template_review", s.pair, None)
                 )
@@ -173,10 +196,19 @@ class Pipeline:
             if status != "listed":
                 self.save(source, m.id, s, status, None)
                 return "instrument_blocked", s.pair, status
+            queued = (
+                not paused()
+                and -1 <= wall - m.date.timestamp() <= 120
+                and self.jobs.add(source, m, wall)
+            )
             if not self.learning.authorized(source, m.id, m.date.timestamp()):
                 self.save(source, m.id, s, "format_shadow", None)
                 return "format_shadow", s.pair, "format_shadow"
-            label = "candidate"
+            return (
+                "candidate",
+                s.pair,
+                "awaiting_hermes" if queued else "hermes_skipped",
+            )
         elif not s:
             return label, None, None
         elif source in ("profile_d", "profile_e") or source.startswith("extra_"):
@@ -200,6 +232,11 @@ class Pipeline:
             (source, m.id),
         ).fetchone():
             return "duplicate", None, None
+        return self.advance(source, m, s, wall, label)
+
+    def advance(self, source, m, s, wall, label):
+        if paused() or not -1 <= wall - m.date.timestamp() <= 300:
+            return "blocked", s.pair, None
         keys = []
         if m.grouped_id:
             keys.append("album:" + str(m.grouped_id))
@@ -221,6 +258,7 @@ class Pipeline:
     async def heartbeat(self):
         counter = 0
         while True:
+            self.jobs.expire()
             f = self.feed
             self.db.execute(
                 "INSERT OR REPLACE INTO health VALUES(1,?,?,?,?,?,?)",

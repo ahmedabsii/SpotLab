@@ -66,3 +66,5 @@ flowchart LR
 This repository organizes an existing, AI-assisted implementation into a retrospective sequence of commits. Initial deployment and timing measurements predate the import. Docker and CI were added during migration. See the [milestones](MILESTONES.md) and [deployment notes](DEPLOY.md).
 
 The channel IDs are synthetic. No private Telegram session, message history, API credential, production database or host-specific SSH launcher is included. Use only feeds you have permission to process. The simulator cannot verify actual borrowing, liquidity or liquidation behavior.
+
+[How Hermes and Python verify paper entries](monitor/INTERPRET.md)

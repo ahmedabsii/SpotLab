@@ -1,0 +1,61 @@
+# Interpreting a signal
+
+SpotLab uses the Hermes auxiliary client and its Nous login for one bounded completion. It does not run a conversational agent loop on publisher text. The complete instructions are in [SIGNAL](../control/explain.py). Tools, retries and paid fallback are absent from this call. The worker checks free account status and current zero prices before requesting a model ending in `:free`. If the installed Hermes client changes or refuses a request, the ticket cannot advance.
+
+## Version 1
+
+A fictional new entry looks like this.
+
+```json
+{"v":1,"kind":"trade","base":"BTC","side":"LONG","entry":["100","101"],"stop":"95","targets":["105","110"]}
+```
+
+A non-entry has exactly two fields.
+
+```json
+{"v":1,"kind":"update"}
+```
+
+Other non-entry kinds are `analysis`, `conditional`, `exit`, `incomplete` and `other`. Even an exit classification has no authority to close anything. Linked urgent exit commands continue through the dedicated local handler without waiting for inference.
+
+## Follow a post through the code
+
+1. The listener receives text or a media caption from a tracked channel. The local parser records a shadow observation. Replies, forwards, edits, stale posts and unsafe formatting cannot become new entries. Ticket-like misses with stop and entry language can also reach interpretation. Ordinary chatter stays local. Existing optional analysis reviews have a separate owner-confirmation flow.
+2. The controller checks consent, selected sources, pause state and the daily counter. It sends a filtered caption without channel IDs, links or handles. It charges one slot before requesting a completion. The monitor holds a one-use random job key for up to 90 seconds. An edit or channel withdrawal invalidates the job.
+3. [verify](interpret.py) rejects malformed JSON, duplicate keys, extra fields, missing stops, numeric coercions and conflicting values. Python reconstructs the setup from the original text. It compares the exact base, side, both bounds, stop and every ordered target as decimals. Unsupported layouts remain unverified even if the model understands them. No model-supplied code, symbol aliases, leverage or budget are accepted.
+4. Only an independently recognized, owner-approved format can advance. Python checks current spot instrument identity, margin eligibility, fresh quotes, price tolerance, stop and target placement, duplication, age and pause status. The existing paper engine caps leverage at 3x and simulates three strategies. No authenticated exchange orders exist in this path.
+
+Use `/settings signals 5` and reply yes to the preview. Range 0–50 per UTC day. Zero stops these checks and blocks new automatic paper entries. Reviews and captions must both be on. Source selection applies to both. This counter excludes /ask, layout training, analysis reviews and operator audits. The monitor stores verification status and elapsed milliseconds in `interpretations`. A verified result can still be blocked at admission.
+
+## Replay
+
+An operator can create `audit.once` in the monitor state directory and restart the monitor. [audit.py](audit.py) consumes that flag, re-fetches historical IDs from active channels and writes aggregate timing and counts to `audit.json`. It cannot call paper admission. It retains at most three example messages in memory for ten minutes, one short eligible example per selected class. No model call happens automatically during replay. Each sample is claimable once through the local owner-checked socket. Never commit captions, IDs, session files or credentials.
+
+## First audit results
+
+The local replay re-fetched 1,000 original IDs from five channels. No IDs were missing. All 1,000 status labels agreed with the earlier run. The prior database retained labels and IDs, so identical source text cannot be established.
+
+| Status | Count |
+| --- | ---: |
+| Previously edited | 297 |
+| Analysis | 209 |
+| Replies | 199 |
+| Other | 183 |
+| Updates | 69 |
+| Unmatched ticket language | 21 |
+| Wrong market | 11 |
+| No text | 6 |
+| Relative stop | 4 |
+| Complete supported ticket with listed pair | 1 |
+
+Local recognition and cached catalog checks took 0.00488 ms at the median and 0.703683 ms at p95. These timings exclude fetching Telegram messages and waiting for a quote. The many immediate metadata exclusions lower the median.
+
+The operator limited testing to three attempts. The first eligible short caption in each of three Python categories was selected, so the sample is intentionally biased.
+
+| Local category | Hermes outcome | Socket round trip |
+| --- | --- | ---: |
+| Listed ticket | All required fields verified, including three targets | 5.166 s |
+| Analysis | Connection dropped before completion | unavailable |
+| Update | Analysis, no entry. The caption used “closed” in market commentary | 6.262 s |
+
+Both completed calls agreed on entry eligibility. One class label differed. The sample cannot estimate precision or recall, and identical local labels measure repeatability only. No model test was retried. The controller now serializes requests and waits for the worker to close the connection. This change was checked offline using a mock. Realtime verification outcomes are available with `/validate C1` for each channel over the last 24 hours. Those timings include queuing. A model timeout, dropped request or quota limit can cause a missed entry.

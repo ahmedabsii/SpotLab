@@ -228,6 +228,13 @@ class Learning:
                 f"{origin} {sum(counts.values())} · "
                 + ", ".join(f"{k} {v}" for k, v in counts.items())
             )
+        verified = self.db.execute(
+            "SELECT status,count(*),round(avg(ms)) FROM interpretations WHERE source=? AND stamp>=? GROUP BY status ORDER BY status",
+            (source, time.time() - 86400),
+        ).fetchall()
+        if verified:
+            lines.append("Signal checks · 24h · count and mean time including queue")
+            lines.extend(f"{status} {n} · {int(ms)} ms" for status, n, ms in verified)
         rows = self.db.execute(
             "SELECT id,mode,ai FROM layouts WHERE source=? ORDER BY id", (source,)
         ).fetchall()
