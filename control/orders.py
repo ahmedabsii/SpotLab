@@ -34,10 +34,14 @@ class Reject(Exception):
 
 
 def symbol(s):
+    if s.endswith("USDT"):
+        raise Reject("Use the base ticker alone, e.g. BTC.")
     return {"BITCOIN": "BTC", "ETHEREUM": "ETH"}.get(s, s)
 
 
 def parse(text):
+    if not text.isascii():
+        raise Reject("Use an exact ASCII ticker.")
     text = " ".join(text.upper().split())
     m = re.fullmatch(rf"/ORDER HOLD ({COIN}) WITH ({NUMBER}) USDT", text)
     if m and D(m[2]) > 0:
@@ -426,6 +430,11 @@ class Desk:
             "/order",
             "/cancel",
             "/portfolio",
+            "/validate",
+            "/examples",
+            "/relearn",
+            "/approve",
+            "/disable",
             "/findchannel",
             "/addchannel",
             "/removechannel",
@@ -448,8 +457,17 @@ class Desk:
 
     def route(self, owner, msg, text, word, send, paused):
         cfg = preferences.load(self.db, owner)
-        if word in ("/addchannel", "/removechannel", "/findchannel"):
-            if word != "/findchannel":
+        if word in (
+            "/addchannel",
+            "/removechannel",
+            "/findchannel",
+            "/validate",
+            "/examples",
+            "/approve",
+            "/relearn",
+            "/disable",
+        ):
+            if word not in ("/findchannel", "/validate", "/examples"):
                 self.pending = None
                 self.generation += 1
             arg = text[len(word) :].strip()

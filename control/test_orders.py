@@ -229,3 +229,20 @@ class Manual(unittest.TestCase):
             )
             with self.assertRaises(orders.Reject):
                 market.book("BTCUSDT")
+
+
+class DraftIdentity(unittest.TestCase):
+    def test_reject_substitution_and_swapped_exits(self):
+        with patch.object(
+            bot, "explain", return_value="Hermes · simulation only\n" + BUY
+        ):
+            for request in [
+                "buy BTCC for 100 USDT SL 2% TP 5%",
+                "buy ETH for 100 USDT SL 2% TP 5%",
+                "buy BTC for 100 USDT SL 5% TP 2%",
+                "do not buy BTC for 100 USDT SL 2% TP 5%",
+            ]:
+                self.assertIn(
+                    "No validated",
+                    bot.respond("/draft " + request, dict(updated=time.time())),
+                )

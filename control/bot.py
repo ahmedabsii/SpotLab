@@ -25,6 +25,11 @@ HELP = """SpotLab • paper trading
 /results  Closed trials after modeled costs
 /open  Simulated positions
 /channels  Tracked channels and stable codes
+/validate  Inspect automatic format checks for C1
+/examples  Inspect examples for C1 F1
+/approve  Confirm one format for automatic paper entries
+/disable  Suspend one format or all for C1
+/relearn  Revoke approvals and rescan C1
 /findchannel  Search your joined broadcast channels by name
 /addchannel  Track a joined channel by username or ID
 /removechannel  Stop tracking a channel by its C code
@@ -99,7 +104,17 @@ def respond(command, data):
             if not answer.startswith("Hermes · simulation only\n"):
                 return answer
             command = answer.split("\n", 1)[1].strip()
-            _, budget, sl, tp = orders.parse(command)
+            asset, budget, sl, tp = orders.parse(command)
+            raw = parts[1].strip()
+            if not raw.isascii():
+                raise ValueError()
+            # Independently bind the asset and ordered percentages to the owner text.
+            intent = re.fullmatch(
+                r"(?:PLEASE )?BUY (?:([A-Z0-9]{2,15}) (?:WITH |FOR )?[0-9.]+ USDT|[0-9.]+ USDT (?:OF )?([A-Z0-9]{2,15}))[, ]+(?:WITH )?(?:SL|STOP(?: LOSS)?) *:? *[0-9.]+ *(?:%)(?:[, ]+(?:AND )?(?:TP|TARGET|TAKE PROFIT) *:? *[0-9.]+ *%)?[.!]?",
+                " ".join(raw.upper().split()),
+            )
+            if not intent or orders.symbol(intent[1] or intent[2]) != asset:
+                raise ValueError()
             if sl is None:
                 raise ValueError("Hold requires explicit /order hold")
             # An invented amount or percentage must never reach the preview.
@@ -116,7 +131,7 @@ def respond(command, data):
             if (
                 budget is None
                 or amounts != [budget]
-                or sorted(percentages) != sorted([sl] + ([tp] if tp else []))
+                or percentages != [sl] + ([tp] if tp else [])
             ):
                 raise ValueError()
             return command
@@ -278,6 +293,11 @@ def main():
             explain,
             lambda owner, body: send(token, owner, body),
         ),
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=channel_admin.training,
+        args=(VIEW, explain, lambda owner, text: send(token, owner, text)),
         daemon=True,
     ).start()
     worker = None

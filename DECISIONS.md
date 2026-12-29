@@ -120,3 +120,9 @@ Keep unparsed analysis out of automated admission. Source selection, review budg
 ## 24. Live channel selection
 
 Keep the membership list separate from the AI review filter. Use the Telegram account's joined broadcast dialogs for discovery and bind the confirmation to the numeric peer. Retain disabled rows to keep stable C codes and history. Make new sources review-only. Withdraw unconfirmed proposals and pending market checks on removal while leaving existing stop and target processing active. See control/README.md for commands, reactivation and limitations.
+
+## 26. Validate formats per source before automated paper admission
+
+Previous profiles are examples of supported syntax. They no longer grant automatic paper admission. The monitor scans up to 200 recent posts for each newly tracked source. Exclude previously edited messages and replies from evidence. Use a bounded field vocabulary for layout discovery, only anonymized shapes for the model and independent approval per format. Unknown symbols, missing stop prices, new templates and uncertain model responses fail closed. See control/README.md for the validation commands and limitations.
+
+The initial five-source audit covered 1,000 messages. One eligible structured example was found. No format met the three-example and live-observation threshold. The audit provides no estimate of accuracy and no evidence of profitability. Regression tests include missing instruments, wrong quote or base, ambiguous tickers, replay isolation, format drift, edits and cross-format approvals.

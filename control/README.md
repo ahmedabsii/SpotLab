@@ -75,7 +75,7 @@ Python caches [instrument rules](https://bybit-exchange.github.io/docs/v5/market
 
 ### Optional channel reviews
 
-The existing three-strategy experiment continues to run on its original eligible signal templates. This extra path only handles selected posts that did not pass the normal parser. An analysis label alone never opens a position. A fresh single-symbol post with trading cues can be considered. The filter skips forwards, replies, edits, common conditional language, promotions, results and conflicting directions. No chart pixels are used. Edits withdraw queued proposals when observed. Deleted posts and unrelated follow-up messages are not a reliable cancellation mechanism.
+The three-strategy experiment requires a separately approved format. This extra path only handles selected posts that did not pass the normal parser. An analysis label alone never opens a position. A fresh single-symbol post with trading cues can be considered. The filter skips forwards, replies, edits, common conditional language, promotions, results and conflicting directions. No chart pixels are used. Edits withdraw queued proposals when observed. Deleted posts and unrelated follow-up messages are not a reliable cancellation mechanism.
 
 The monitor holds up to 25 filtered candidates for five minutes in memory and in the restricted local snapshot. It strips recognized links, handles and contact entities. Names and other sensitive information can remain. The snapshot can persist until the next successful publish. Filtered text stays out of the sample journal. The controller stores review IDs for deduplication. With reviews enabled, only selected facts and public market data go to Nous unless caption sharing is also enabled. With captions enabled, filtered candidate text also goes to Nous. Treat channel content and model output as untrusted. Only share material you have permission to process.
 
@@ -108,8 +108,30 @@ Use the controller from the owner's private chat. Type `/` to see available comm
 3. Verify the title and ID, then reply `yes` to that specific preview before it expires. Use `/cancel` to discard a pending change. A new change replaces any outstanding action.
 4. To stop tracking a channel, send `/removechannel C2` with its actual code and confirm. Use `/addchannel C2` and confirm to restore it while you are still a member.
 
-Freshly added sources use review-only mode. The same caption sharing, cooldown and risk checks apply. With `/settings sources all`, new sources are eligible for review automatically. With a custom list, include the new code using a command such as `/settings sources C1,C6`. This setting controls AI reviews only. Each restored original profile resumes its previous parsing permissions. No history is imported.
+Freshly added sources use review-only mode. The same caption sharing, cooldown and risk checks apply. With `/settings sources all`, new sources are eligible for review automatically. With a custom list, include the new code using a command such as `/settings sources C1,C6`. This setting controls AI reviews only. Restoring a removed channel begins fresh validation. Previous approvals stay revoked.
 
 Removal blocks future posts, manual review proposals and entries awaiting prices from that source. It also stops publisher exit instructions. Existing positions retain their configured price exits. Unprotected manual holdings still require a manual sale. Historical results remain in lifetime totals and do not change channel codes. Removing the last channel leaves the monitor idle until one is added.
 
 The listener stores the registry in its own SQLite database. The original JSON file seeds it on first run. Editing that file later does not override owner changes. A restricted local Unix socket handles channel discovery and single-use changes. Only the monitor uses the Telegram user session. Channel titles and peer IDs stay out of the statistical model prompt. Search results go only to the owner.
+
+## Automatic format validation
+
+When you confirm a channel addition, the monitor examines up to 200 recent posts locally and continues observing new posts. No start command is required. The first run also audits existing channels. History never enters the trade pipeline. This is template discovery over supported field types. It cannot read charts or infer the intent of arbitrary prose.
+
+| Telegram command | Purpose |
+|---|---|
+| `/validate C3` | Show historical and live counts, format IDs, eligibility and review state. |
+| `/examples C3 F1` | Inspect the anonymized layout and up to five parsed examples with original message numbers. Compare against Telegram. |
+| `/approve C3 F1` | Preview enabling future automatic paper entries for that exact format in that channel. |
+| `/disable C3 F1` | Disable one format. Omit the F code to disable all existing formats for C3. |
+| `/relearn C3` | Clear learned examples and approvals and repeat the history scan. |
+
+Reply **yes** to the specific change preview. Every format starts in shadow. Different header styles, field sequences or target counts can get separate F codes in the same channel. Approval covers future matching tickers and both explicit directions within the format. It never authorizes a live order. Existing price exits continue when a format is disabled.
+
+**Approval requires** a completed scan, at least three distinct complete setups that passed the public instrument checks, at least one eligible live example, a PASS from free Hermes and the owner's confirmation. These are minimum review criteria, not a measured accuracy rate. A small sample can miss serious mistakes. Compare the ticker, side, entry range, stop and every target to the original post before enabling any format. New wording is skipped. Three consecutive unmatched ticket-like live posts suspend previously approved formats for that source. Use /relearn to start over.
+
+Python derives layouts only from supported labels, exact field boundaries and validated numbers. It never runs model-generated code. Hermes reviews a fictional example generated from the layout using an invented asset, reference and prices. The model can veto a format. A failed request leaves approval blocked. Free-form analysis proposals remain a separate feature with individual owner confirmation.
+
+The journal stores message numbers, classification status, redacted field shapes for some misses and normalized details for recognized examples. It does not import historical captions into Hermes, the timing samples, or the trade ledger. Reports describe parser coverage only. A listed example passed the current public catalog checks. This does not establish its historical availability, account permissions or accuracy.
+
+**Symbol safety.** Automatic paper entries require the exact Bybit USDT spot instrument, active status and public margin eligibility. The engine rechecks the pair, base and quote at entry. Unknown market, mismatched venue metadata, ambiguous characters, extra symbols, invalid exits and stale market data block entries. There is no nearest-name matching or substitution of a scaled token. The explicit manual names Bitcoin and Ethereum resolve to BTC and ETH. The /draft command also checks the requested asset, amount and ordered percentages against the owner's text. A typo that itself spells a real, different ticker or two projects sharing a ticker can still fool a ticker-only check. Never use these tests as authorization for real money.

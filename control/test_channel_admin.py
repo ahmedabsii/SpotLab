@@ -75,3 +75,49 @@ class Tests(unittest.TestCase):
         d["channels"] = {}
         self.assertIn("0 tracked", channel_admin.listing("/channels", d))
         self.assertNotIn("C8:", explain.build_prompt(bot.ask_payload("test", d)))
+
+
+class Formats(unittest.TestCase):
+    def test_fictional_example(self):
+        example = explain.fictional(
+            "#<ASSET> <SIDE>\nENTRY: <N>-<N>\nTARGET <N>: <N>\nTARGET <N>: <N>\nSTOP LOSS: <N>"
+        )
+        self.assertIn("#DEMO LONG", example)
+        self.assertIn("TARGET 2: 104", example)
+        self.assertNotIn("<N>", example)
+        self.assertIn("STOP LOSS: 95", example)
+
+    def test_template_prompt(self):
+        self.assertIn(
+            "PASS",
+            explain.build_prompt(
+                dict(layout="<ASSET> <SIDE>\nENTRY: <N>\nSL: <N>\nTP: <N>")
+            ),
+        )
+        with self.assertRaises(ValueError):
+            explain.build_prompt(dict(layout="https://private"))
+
+    def test_owner_confirmation(self):
+        db = orders.connect(":memory:")
+        self.addCleanup(db.close)
+        desk = orders.Desk(db, None)
+        send = Mock(return_value=dict(message_id=88))
+
+        def chat(text, reply):
+            desk.handle(
+                9,
+                dict(text=text, message_id=2, reply_to_message=dict(message_id=reply)),
+                send,
+                lambda: False,
+            )
+
+        with patch.object(
+            channel_admin,
+            "request",
+            side_effect=[dict(ticket="t", message="Enable?"), dict(message="enabled")],
+        ) as rpc:
+            chat("/approve C1 F1", 0)
+            chat("yes", 87)
+            self.assertEqual(rpc.call_count, 1)
+            chat("yes", 88)
+            rpc.assert_called_with(9, "apply", "t")

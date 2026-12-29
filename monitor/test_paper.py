@@ -29,6 +29,9 @@ def msg(body, mid=1, **kw):
 def market(p):
     for pair in ("BTCUSDT", "ETHUSDT"):
         p.feed.rows[pair] = dict(
+            symbol=pair,
+            baseCoin=pair[:-4],
+            quoteCoin="USDT",
             status="Trading",
             marginTrading="utaOnly",
             lotSizeFilter=dict(
@@ -53,7 +56,7 @@ class PaperTests(unittest.TestCase):
     def setUp(self):
         self.db = connect(":memory:")
         self.addCleanup(self.db.close)
-        self.p = Pipeline(self.db)
+        self.p = Pipeline(self.db, fixture=True)
         market(self.p)
         book(self.p)
         book(self.p, pair="ETHUSDT")
@@ -119,7 +122,7 @@ class PaperTests(unittest.TestCase):
     def test_restart_and_gap(self):
         self.send()
         self.tick("106")
-        self.p = Pipeline(self.db)
+        self.p = Pipeline(self.db, fixture=True)
         self.assertIn("BTCUSDT", self.p.feed.pinned)
         self.tick("116", 4)
         self.assertEqual(self.count("fills"), 9)
@@ -199,7 +202,7 @@ class ColdBook(unittest.IsolatedAsyncioTestCase):
     async def test_async_and_edited(self):
         for edited in (True, False):
             db = connect(":memory:")
-            p = Pipeline(db)
+            p = Pipeline(db, fixture=True)
             market(p)
             self.assertEqual(
                 p.handle("profile_a", msg(B), "post", time.time())[2],

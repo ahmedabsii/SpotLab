@@ -11,7 +11,7 @@ HINTS = {
     "rebound": r"\b(?:RECLAIMED|BOUNCED?|REBOUND|HIGHER LOW)\b|ارتداد",
     "resistance": r"\bRESISTANCE\b|مقاومة",
 }
-BLOCK = r"\b(?:NO|NOT|NEVER|AVOID|WAIT|CANCEL|BEARISH|DOWNSIDE|SHORT|SELL|EXIT|CLOSE|HIT|DONE|CLOSED|FILLED|ACHIEVED|REACHED|UPDATE|RECAP|NEWS|AD|GIVEAWAY|JOIN|VIP|IF|UNLESS|DON'T|INVALIDATED|LEVERAGE|IGNORE|INSTRUCTIONS?)\b|لا تدخل|هبوط|بيع|انتظر|خروج|إذا|تم تحقيق|[0-9]+X\b"
+BLOCK = r"\b(?:FUTURES?|PERPETUALS?|PERP|NO|NOT|NEVER|AVOID|WAIT|CANCEL|BEARISH|DOWNSIDE|SHORT|SELL|EXIT|CLOSE|HIT|DONE|CLOSED|FILLED|ACHIEVED|REACHED|UPDATE|RECAP|NEWS|AD|GIVEAWAY|JOIN|VIP|IF|UNLESS|DON'T|INVALIDATED|LEVERAGE|IGNORE|INSTRUCTIONS?)\b|لا تدخل|هبوط|بيع|انتظر|خروج|إذا|تم تحقيق|[0-9]+X\b"
 
 
 def filtered(m):
@@ -64,12 +64,23 @@ def lead(m, label, now):
         )
     ):
         return None
+    raw = m.raw_text or ""
+    if re.search(r"[^\x00-\x7F]", raw) and (
+        unicodedata.normalize("NFKC", raw) != raw
+        or any(unicodedata.category(c) == "Cf" for c in raw)
+    ):
+        return None
     body = filtered(m)
     text = body.upper().replace("’", "'")
     if len(text) > 1500 or re.search(BLOCK, text):
         return None
     facts = [key for key, pattern in HINTS.items() if re.search(pattern, text)]
     if not facts:
+        return None
+    if re.search(
+        r"\b[A-Z0-9]+/(?!USDT\b)[A-Z]+\b|USDT[.:-][A-Z]|[#$][A-Z0-9]+[-_.][A-Z0-9]|[#$][A-Z0-9]*[^\x00-\x7F]",
+        text,
+    ):
         return None
     pairs = set(re.findall(r"\b([A-Z0-9]{2,15})/?USDT\b", text))
     pairs.update(
@@ -80,7 +91,7 @@ def lead(m, label, now):
     if len(pairs) != 1:
         return None
     base = pairs.pop()
-    if not re.fullmatch(r"[A-Z0-9]{2,15}", base):
+    if base.endswith("USDT") or not re.fullmatch(r"[A-Z0-9]{2,15}", base):
         return None
     return dict(base=base, facts=facts, stamp=int(m.date.timestamp()), caption=body)
 

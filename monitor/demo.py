@@ -10,7 +10,7 @@ from test_paper import book, market, msg
 
 def run():
     db = connect(":memory:")
-    p = Pipeline(db)
+    p = Pipeline(db, fixture=True)
     market(p)
     book(p, "99.99", "100")
     simulated = msg(

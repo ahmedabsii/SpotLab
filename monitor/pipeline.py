@@ -5,6 +5,7 @@ from decimal import Decimal as D
 from pathlib import Path
 
 from exits import protected, request
+from learning import Learning
 from market import Feed
 from paper import Paper
 from review import capture
@@ -13,10 +14,13 @@ from summary import paused, publish
 
 
 class Pipeline:
-    def __init__(self, db):
+    def __init__(self, db, *, fixture=False):
         self.waiting = {}
         self.leads = {}
         self.db = db
+        if fixture and db.execute("PRAGMA database_list").fetchone()[2]:
+            raise ValueError("Fixture replay requires a memory database")
+        self.learning = None if fixture else Learning(self)
         self.feed = Feed()
         self.paper = Paper(db)
         self.feed.pinned = self.paper.active
@@ -81,7 +85,12 @@ class Pipeline:
             return "paper_paused"
         if status != "public_checks_only":
             return status
-        if source not in ("profile_a", "profile_b", "profile_c"):
+        if self.feed.status(setup.pair) != "listed":
+            return "instrument_changed"
+        if self.learning:
+            if not self.learning.authorized(source, mid, stamp):
+                return "format_shadow"
+        elif source not in ("profile_a", "profile_b", "profile_c"):
             return "channel_review"
         if self.db.execute(
             "SELECT 1 FROM samples WHERE source=? AND message=? AND kind='edit'",
@@ -139,6 +148,11 @@ class Pipeline:
         return result
 
     def classify(self, source, m, kind, wall):
+        found = None
+        if self.learning:
+            found = self.learning.observe(
+                source, m, "edit" if kind == "edit" else "live"
+            )
         result = request(self, source, m, kind, wall)
         if result:
             return result
@@ -149,11 +163,25 @@ class Pipeline:
             bool(m.fwd_from),
             kind == "edit",
         )
-        if not s:
+        if self.learning:
+            if not found:
+                return (
+                    (label, None, None) if not s else ("template_review", s.pair, None)
+                )
+            _, s = found
+            status = self.feed.status(s.pair)
+            if status != "listed":
+                self.save(source, m.id, s, status, None)
+                return "instrument_blocked", s.pair, status
+            if not self.learning.authorized(source, m.id, m.date.timestamp()):
+                self.save(source, m.id, s, "format_shadow", None)
+                return "format_shadow", s.pair, "format_shadow"
+            label = "candidate"
+        elif not s:
             return label, None, None
-        if source in ("profile_d", "profile_e") or source.startswith("extra_"):
+        elif source in ("profile_d", "profile_e") or source.startswith("extra_"):
             return "channel_review", s.pair, None
-        if not explicit(source, m.raw_text) or getattr(m, "edit_date", None):
+        elif not explicit(source, m.raw_text) or getattr(m, "edit_date", None):
             return "template_review", s.pair, None
         if any(
             type(entity).__name__

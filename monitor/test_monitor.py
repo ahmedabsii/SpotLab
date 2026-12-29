@@ -72,7 +72,15 @@ class Tests(unittest.TestCase):
         f = p.feed
         s = parse("profile_a", B)[1]
         self.assertEqual(p.check(s)[0], "catalog_unavailable")
-        f.rows = {"BTCUSDT": dict(status="Trading", marginTrading="none")}
+        f.rows = {
+            "BTCUSDT": dict(
+                symbol="BTCUSDT",
+                baseCoin="BTC",
+                quoteCoin="USDT",
+                status="Trading",
+                marginTrading="none",
+            )
+        }
         f.updated = time.monotonic()
         self.assertEqual(f.status("UNKNOWNUSDT"), "unlisted")
         self.assertEqual(p.check(s)[0], "no_uta_margin")
@@ -95,7 +103,7 @@ class Tests(unittest.TestCase):
     def test_duplicates(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE samples(source,message,kind)")
-        p = Pipeline(db)
+        p = Pipeline(db, fixture=True)
         m = SimpleNamespace(
             raw_text=B,
             date=datetime.now(timezone.utc),
@@ -121,7 +129,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
         client = TelegramClient(MemorySession(), 1, "0" * 32)
         db = connect(":memory:")
-        pipe = Pipeline(db)
+        pipe = Pipeline(db, fixture=True)
         register(client, db, pipe)
         from test_paper import book, market
 

@@ -5,6 +5,7 @@ from decimal import Decimal as D
 from pathlib import Path
 
 from exits import protected
+from instrument import exact
 from sizing import size
 
 NAMES = ("conservative", "balanced", "aggressive")
@@ -125,6 +126,8 @@ class Paper:
     def enter(self, source, mid, s, book, row, now):
         if not protected(s, book):
             return "invalid_stop"
+        if not exact(s.pair, row):
+            return "symbol_mismatch"
         if self.db.execute(
             "SELECT 1 FROM publisher_exits WHERE source=? AND message=?", (source, mid)
         ).fetchone():

@@ -12,17 +12,7 @@ The service status comes first. Each channel shows classifications and public ch
 
 ## Which posts can qualify?
 
-The first parser extracts levels. A second function, explicit in signals.py, requires the **whole** current caption or text to match one of three allowed formats. LONG or SHORT must be an explicit field in a complete trade ticket. A price forecast or a bare buy/sell word is insufficient. No AI is used.
-
-| Source | Paper eligibility |
-|---|---|
-| Profile A | Signal ID, coin/USDT, direction, entry, targets and stop. |
-| Profile B | Hashtag ticker, explicit direction, optional leverage, entry, numbered targets and stop. |
-| Profile C | Ticker and direction, entry zone, sequential numbered targets and stop. A specific optional break-even sentence is recognized but does not move the stop. |
-| Profile D | Review only. The initial sample contained scenarios and conflicting tickers. Even a fully parsed candidate cannot open a position. |
-| Profile E | Review only. Historical examples contained conditional language. |
-
-Replies, edits, forwards, results, cancellation messages, new commentary lines, missing fields, ambiguous direction, invalid stops and screenshots without captions do not initiate paper entries. These rules deliberately miss unfamiliar formats. A historical example copied verbatim as a new original ticket without a distinguishing marker can still look valid. Review labels are recorded without message bodies. Use the original channel post for manual review. Confirm a repeatable template on permitted complete examples and add positive and negative tests before enabling a provisional profile.
+The deployed monitor requires an approved channel-specific format. Each source begins in shadow. See [automatic format validation](../control/README.md#automatic-format-validation) for the full evidence and approval requirements. Memory-only regression fixtures may exercise the original parser paths. The persistent paper journal cannot enable fixture mode.
 
 ## Controlled experiment
 

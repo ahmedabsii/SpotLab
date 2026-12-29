@@ -19,7 +19,7 @@ class ExitTests(unittest.TestCase):
     def setUp(self):
         self.db = connect(":memory:")
         self.addCleanup(self.db.close)
-        self.p = Pipeline(self.db)
+        self.p = Pipeline(self.db, fixture=True)
         market(self.p)
         book(self.p)
         book(self.p, pair="ETHUSDT")
@@ -111,7 +111,7 @@ class ExitTests(unittest.TestCase):
         self.send(B, 1)
         self.p.feed.books.clear()
         self.assertEqual(self.send("Close #B001 now"), "exit_pending")
-        self.p = Pipeline(self.db)
+        self.p = Pipeline(self.db, fixture=True)
         now = time.time()
         self.p.paper.tick("BTCUSDT", (D(100), D(101), now - 8), now)
         self.assertFalse(self.fills())

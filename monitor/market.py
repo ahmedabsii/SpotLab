@@ -6,6 +6,7 @@ import time
 import urllib.request
 from decimal import Decimal as D
 
+from instrument import exact
 from websockets.asyncio.client import connect
 
 
@@ -21,6 +22,8 @@ def catalog():
         for x in result["result"]["list"]
         if x["quoteCoin"] == "USDT" and x["baseCoin"] + "USDT" == x["symbol"]
     }
+    if len(rows) != sum(x["quoteCoin"] == "USDT" for x in result["result"]["list"]):
+        raise ValueError("Duplicate or inconsistent USDT instruments")
     if "BTCUSDT" not in rows:
         raise ValueError("incomplete catalog")
     return rows
@@ -49,6 +52,8 @@ class Feed:
             return "inactive"
         if row.get("marginTrading") not in ("utaOnly", "both"):
             return "no_uta_margin"
+        if not exact(pair, row):
+            return "symbol_mismatch"
         return "listed"
 
     def want(self, pair):

@@ -5,6 +5,8 @@ import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal as D
 
+from instrument import unsafe
+
 
 @dataclass(frozen=True)
 class Setup:
@@ -87,7 +89,8 @@ def parse(source, body, reply=False, forward=False, edited=False):
         return "unknown_source", None
     if not base or not side:
         return "format_review", None
-    base = base.removesuffix("USDT")
+    if unsafe(body) or base.endswith("USDT"):
+        return "ambiguous_symbol", None
     mentioned = {
         v.removesuffix("USDT")
         for v in re.findall(r"(?:[#$]([A-Z][A-Z0-9]{1,15})\b)", text)
