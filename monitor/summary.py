@@ -6,7 +6,6 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
-
 PROFILES = ("profile_d", "profile_e", "profile_b", "profile_c", "profile_a")
 
 
