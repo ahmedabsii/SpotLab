@@ -116,3 +116,7 @@ Route /ask over the existing single-request Unix socket. Export strategy results
 The owner chooses paper first. No exchange account or private API permission is required. Manual holdings use an explicit separate verb. All other purchases require a stop. The model never receives confirmation authority. Telegram binds approval to the owner, current preview, reply ID and deadline. A separate wallet avoids biasing the existing channel comparison.
 
 Keep unparsed analysis out of automated admission. Source selection, review budget, caption disclosure, cooldown, stop distance, reward/risk, confirmation window and drift are editable from the private command menu. Analysis levels use a recent public range as a testable heuristic. Do not represent them as publisher instructions. The model may decline. The full flow, privacy limits and examples are in control/README.md.
+
+## 24. Live channel selection
+
+Keep the membership list separate from the AI review filter. Use the Telegram account's joined broadcast dialogs for discovery and bind the confirmation to the numeric peer. Retain disabled rows to keep stable C codes and history. Make new sources review-only. Withdraw unconfirmed proposals and pending market checks on removal while leaving existing stop and target processing active. See control/README.md for commands, reactivation and limitations.
