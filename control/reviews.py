@@ -62,14 +62,15 @@ def verdict(answer):
     ):
         return None
     for key in ("case", "risk"):
-        if (
-            not isinstance(result[key], str)
-            or not re.fullmatch(r"[a-zA-Z0-9 .,()%+'’:-]{12,240}", result[key])
-            or re.search(
-                r"\b(?:yes|approve|confirm|guaranteed|reply|password|execute)\b",
-                result[key],
-                re.I,
-            )
+        if not isinstance(result[key], str):
+            return None
+        result[key] = result[key].translate(str.maketrans("–—−‑‘’", "----''"))
+        if not re.fullmatch(
+            r"[a-zA-Z0-9 .,()%+'’:-]{12,240}", result[key]
+        ) or re.search(
+            r"\b(?:yes|approve|confirm|guaranteed|reply|password|execute)\b|[a-z0-9]\.[a-z]{2,}\b",
+            result[key],
+            re.I,
         ):
             return None
     return result["case"] + "\nRisk · " + result["risk"]

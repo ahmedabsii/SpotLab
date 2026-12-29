@@ -118,6 +118,12 @@ class ReviewTests(unittest.TestCase):
         ]:
             self.assertIsNone(preferences.change("/settings " + cmd))
 
+    def test_range_and_link(self):
+        self.assertIn(
+            "98-105", reviews.verdict(REPLY.replace("support", "98–105 support"))
+        )
+        self.assertIsNone(reviews.verdict(REPLY.replace("support", "example.com")))
+
     def test_disabled_source(self):
         self.set_value("sources", "c2")
         self.run_review()
