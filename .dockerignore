@@ -19,3 +19,6 @@ control/**
 
 !control/orders.py
 !control/test_orders.py
+!control/reviews.py
+!control/test_reviews.py
+!control/preferences.py

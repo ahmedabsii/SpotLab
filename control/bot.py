@@ -14,10 +14,12 @@ from pathlib import Path
 # The systemd service uses Python isolated mode. Import only from its admin-owned directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orders
+import reviews
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
 HELP = """SpotLab • paper trading
+/settings  Review budget, channels, risk filters and confirmation settings
 /status  Monitor health
 /results  Closed trials after modeled costs
 /open  Simulated positions
@@ -25,7 +27,7 @@ HELP = """SpotLab • paper trading
 /checks  Entry decisions
 /pause  Block new paper entries
 /resume  Allow new paper entries
-/draft <request>  Ask free Hermes for a suggested order command
+/draft <request>  Preview a free Hermes spot draft
 /order  Manual paper order examples
 /portfolio  Manual paper wallet
 /cancel  Clear manual preview
@@ -226,12 +228,56 @@ def dispatch(token, cmd, data, worker, desk=None, request=None):
     return worker
 
 
+def menu(token, owner):
+    scope = {"type": "chat", "chat_id": owner}
+    commands = [
+        dict(command="start", description="Show private SpotLab commands"),
+        dict(command="help", description="Command guide"),
+    ]
+    for line in HELP.splitlines():
+        if line.startswith("/"):
+            commands.append(
+                dict(command=line.split()[0][1:], description=line.split("  ", 1)[1])
+            )
+    if api(token, "getMyCommands", dict(scope=scope)) != commands:
+        api(token, "setMyCommands", dict(scope=scope, commands=commands))
+    if api(token, "getMyCommands", dict(scope=scope)) != commands:
+        raise RuntimeError("Menu verification failed")
+    return len(commands)
+
+
+def register_menu(token):
+    for _ in range(3):
+        try:
+            print(
+                "Private menu verified",
+                menu(token, json.loads(VIEW.read_text())["owner"]),
+                flush=True,
+            )
+            return
+        except Exception as exc:
+            print("Private menu unavailable", type(exc).__name__, flush=True)
+            time.sleep(30)
+
+
 def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
     )
+    threading.Thread(target=register_menu, args=(token,), daemon=True).start()
     desk = orders.Desk(orders.connect(orders.DB), orders.Market())
     threading.Thread(target=orders.watch, args=(orders.DB,), daemon=True).start()
+    threading.Thread(
+        target=reviews.loop,
+        args=(
+            desk,
+            lambda: json.loads(VIEW.read_text()),
+            PAUSE.exists,
+            explain,
+            lambda owner, body: send(token, owner, body),
+        ),
+        daemon=True,
+    ).start()
     worker = None
     offset = 0
     while True:
