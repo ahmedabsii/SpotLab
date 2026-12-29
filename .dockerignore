@@ -16,3 +16,9 @@ control/**
 !control/explain.py
 !control/test_control.py
 !verify.sh
+
+!control/orders.py
+!control/test_orders.py
+!control/reviews.py
+!control/test_reviews.py
+!control/preferences.py

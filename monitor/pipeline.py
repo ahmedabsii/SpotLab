@@ -7,6 +7,7 @@ from pathlib import Path
 from exits import protected, request
 from market import Feed
 from paper import Paper
+from review import capture
 from signals import explicit, parse
 from summary import paused, publish
 
@@ -14,6 +15,7 @@ from summary import paused, publish
 class Pipeline:
     def __init__(self, db):
         self.waiting = {}
+        self.leads = {}
         self.db = db
         self.feed = Feed()
         self.paper = Paper(db)
@@ -120,6 +122,23 @@ class Pipeline:
             self.waiting.pop((source, mid), None)
 
     def handle(self, source, m, kind, wall):
+        result = self.classify(source, m, kind, wall)
+        try:
+            if (
+                kind == "edit"
+                or not self.db.execute(
+                    "SELECT 1 FROM samples WHERE source=? AND message=?", (source, m.id)
+                ).fetchone()
+            ):
+                withdraw = kind == "edit" and (source, m.id) in self.leads
+                capture(self.leads, source, m, kind, result[0], wall)
+                if withdraw and hasattr(self, "owner"):
+                    publish(self.db, self.owner, list(self.leads.values()))
+        except Exception as exc:
+            print("Analysis filter unavailable", type(exc).__name__)
+        return result
+
+    def classify(self, source, m, kind, wall):
         result = request(self, source, m, kind, wall)
         if result:
             return result
@@ -191,7 +210,12 @@ class Pipeline:
                 ]:
                     self.db.execute(f"DELETE FROM {table} WHERE {col}<?", (cut,))
             try:
-                publish(self.db, self.owner)
+                self.leads = {
+                    key: item
+                    for key, item in self.leads.items()
+                    if time.time() - item["stamp"] <= 300
+                }
+                publish(self.db, self.owner, list(self.leads.values()))
             except Exception as exc:
                 print("summary unavailable", type(exc).__name__)
             counter += 1

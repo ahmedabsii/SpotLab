@@ -2,15 +2,24 @@
 
 import json
 import os
+import re
 import socket
+import sys
 import threading
 import time
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
+
+# The systemd service uses Python isolated mode. Import only from its admin-owned directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import orders
+import reviews
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
 HELP = """SpotLab • paper trading
+/settings  Review budget, channels, risk filters and confirmation settings
 /status  Monitor health
 /results  Closed trials after modeled costs
 /open  Simulated positions
@@ -18,6 +27,10 @@ HELP = """SpotLab • paper trading
 /checks  Entry decisions
 /pause  Block new paper entries
 /resume  Allow new paper entries
+/draft <request>  Preview a free Hermes spot draft
+/order  Manual paper order examples
+/portfolio  Manual paper wallet
+/cancel  Clear manual preview
 /ask <question>  Send your question and numbered paper stats to free Hermes via Nous
 /explain  Send aggregate closed results to free Hermes
 No real orders. Never send passwords or keys."""
@@ -73,6 +86,37 @@ def respond(command, data):
     if not 0 <= time.time() - data["updated"] <= 35:
         return "Monitor snapshot stale. Check the Oracle service."
     parts = command.split(maxsplit=1)
+    if parts and parts[0] == "/draft":
+        if len(parts) != 2 or not 1 <= len(parts[1]) <= 1000:
+            return "Example: /draft Buy 100 USDT of Bitcoin with 2% stop loss and 5% take profit. Sends text to Nous."
+        try:
+            answer = explain({"draft": parts[1]})
+            if not answer.startswith("Hermes · simulation only\n"):
+                return answer
+            command = answer.split("\n", 1)[1].strip()
+            _, budget, sl, tp = orders.parse(command)
+            if sl is None:
+                raise ValueError("Hold requires explicit /order hold")
+            # An invented amount or percentage must never reach the preview.
+            amounts = [
+                Decimal(n)
+                for n in re.findall(
+                    r"(?<![A-Za-z0-9.,])([0-9]+(?:\.[0-9]+)?)\s*USDT\b", parts[1], re.I
+                )
+            ]
+            percentages = [
+                Decimal(n)
+                for n in re.findall(r"(?<![0-9.,])([0-9]+(?:\.[0-9]+)?)\s*%", parts[1])
+            ]
+            if (
+                budget is None
+                or amounts != [budget]
+                or sorted(percentages) != sorted([sl] + ([tp] if tp else []))
+            ):
+                raise ValueError()
+            return command
+        except Exception:
+            return "No validated suggestion. Include asset, USDT amount and stop percentage. See /order."
     if parts and parts[0] == "/ask":
         if len(parts) != 2 or not 1 <= len(parts[1].strip()) <= 1000:
             return "Use /ask followed by 1–1000 characters. Your question and paper stats go to Nous. Never send secrets."
@@ -128,7 +172,7 @@ def api(token, method, payload):
 
 
 def send(token, owner, text):
-    api(
+    return api(
         token,
         "sendMessage",
         dict(
@@ -140,18 +184,36 @@ def send(token, owner, text):
     )
 
 
-def answer(token, cmd, data):
+def answer(token, cmd, data, draft=None):
     try:
-        send(token, data["owner"], respond(cmd, data))
+        response = respond(cmd, data)
+        if draft and response.lower().startswith("/order "):
+            desk, generation, request = draft
+            owner = data["owner"]
+            desk.finish_draft(
+                generation,
+                owner,
+                request,
+                response,
+                lambda body: send(
+                    token, owner, "Hermes draft · verify every value\n" + body
+                ),
+                PAUSE.exists,
+            )
+        else:
+            send(token, data["owner"], response)
     except Exception as e:
         print("Hermes reply failed", type(e).__name__, flush=True)
 
 
-def dispatch(token, cmd, data, worker):
+def dispatch(token, cmd, data, worker, desk=None, request=None):
     # Only the polling thread calls dispatch. Do not queue stale AI requests.
-    if cmd.split(maxsplit=1)[0] not in ("/ask", "/explain"):
+    if cmd.split(maxsplit=1)[0] not in ("/ask", "/explain", "/draft"):
         send(token, data["owner"], respond(cmd, data))
         return worker
+    draft = None
+    if cmd.split(maxsplit=1)[0] == "/draft" and desk is not None:
+        draft = (desk, desk.begin_draft(), request)
     if worker and worker.is_alive():
         send(
             token,
@@ -159,15 +221,63 @@ def dispatch(token, cmd, data, worker):
             "Hermes is answering another request. Please try again shortly.",
         )
         return worker
-    worker = threading.Thread(target=answer, args=(token, cmd, data), daemon=True)
+    worker = threading.Thread(
+        target=answer, args=(token, cmd, data, draft), daemon=True
+    )
     worker.start()
     return worker
+
+
+def menu(token, owner):
+    scope = {"type": "chat", "chat_id": owner}
+    commands = [
+        dict(command="start", description="Show private SpotLab commands"),
+        dict(command="help", description="Command guide"),
+    ]
+    for line in HELP.splitlines():
+        if line.startswith("/"):
+            commands.append(
+                dict(command=line.split()[0][1:], description=line.split("  ", 1)[1])
+            )
+    if api(token, "getMyCommands", dict(scope=scope)) != commands:
+        api(token, "setMyCommands", dict(scope=scope, commands=commands))
+    if api(token, "getMyCommands", dict(scope=scope)) != commands:
+        raise RuntimeError("Menu verification failed")
+    return len(commands)
+
+
+def register_menu(token):
+    for _ in range(3):
+        try:
+            print(
+                "Private menu verified",
+                menu(token, json.loads(VIEW.read_text())["owner"]),
+                flush=True,
+            )
+            return
+        except Exception as exc:
+            print("Private menu unavailable", type(exc).__name__, flush=True)
+            time.sleep(30)
 
 
 def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
     )
+    threading.Thread(target=register_menu, args=(token,), daemon=True).start()
+    desk = orders.Desk(orders.connect(orders.DB), orders.Market())
+    threading.Thread(target=orders.watch, args=(orders.DB,), daemon=True).start()
+    threading.Thread(
+        target=reviews.loop,
+        args=(
+            desk,
+            lambda: json.loads(VIEW.read_text()),
+            PAUSE.exists,
+            explain,
+            lambda owner, body: send(token, owner, body),
+        ),
+        daemon=True,
+    ).start()
     worker = None
     offset = 0
     while True:
@@ -184,9 +294,13 @@ def main():
                 if not allowed(msg, owner, time.time()):
                     continue
                 cmd = msg.get("text", "").strip()
+                if cmd and desk.handle(
+                    owner, msg, lambda body: send(token, owner, body), PAUSE.exists
+                ):
+                    continue
                 if not cmd.startswith("/"):
                     continue
-                worker = dispatch(token, cmd, data, worker)
+                worker = dispatch(token, cmd, data, worker, desk, msg["message_id"])
         except Exception as e:
             print("Polling error", type(e).__name__, flush=True)
             time.sleep(5)

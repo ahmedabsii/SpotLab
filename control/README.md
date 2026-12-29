@@ -27,7 +27,7 @@ The monitor and its five signal profiles work independently of the control bot. 
 | /ask <question> | Sends one question and numbered paper statistics to free Hermes. |
 | /explain | Sends only three sets of numeric closed-trial totals to Hermes for a short explanation. Requires at least one close and verified free access. |
 
-The controller accepts only direct private messages with matching sender and chat IDs, rejects forwarded commands, and ignores messages over two minutes old. It opens no public port. It cannot place trades, run shell commands, change leverage or retrieve raw messages. A bot username can be discoverable even when access is restricted.
+The controller accepts only direct private messages with matching sender and chat IDs, rejects forwarded commands, and ignores messages over two minutes old. It opens no public port. It cannot submit exchange orders, run shell commands, change leverage or retrieve the Telegram session. A bot username can be discoverable even when access is restricted.
 
 ## Asking Hermes
 
@@ -48,7 +48,7 @@ Run the controller tests from the control directory with `python3 -m unittest -v
 
 ## Architecture and maintenance
 
-spotlabtg writes a group-readable snapshot containing the owner ID and aggregate statistics. spotlabctl can read the snapshot but cannot open the monitor database or Telegram session. A persistent pause file is the only control input. spotlabai handles a single local socket request with tools disabled and without access to the bot token. The worker requires a free Nous account, an explicit :free model and zero prompt and completion pricing. A provider outage or rejected check leaves local commands usable. The price check is a guard, not a provider spending limit. The service does not configure payments.
+spotlabtg writes a restricted snapshot containing the owner ID, statistics and temporary filtered review candidates. spotlabctl can read the snapshot but cannot open the monitor database or Telegram session. A persistent pause file is the only control input. spotlabai handles a single local socket request with tools disabled and without access to the bot token. The worker requires a free Nous account, an explicit :free model and zero prompt and completion pricing. A provider outage or rejected check leaves local commands usable. The price check is a guard, not a provider spending limit. The service does not configure payments.
 
 The pinned release is NousResearch/hermes-agent v1.1.2 using Python 3.14.11. Its archive CLI printed vunknown, so the release tag and archive checksum are recorded. The installation script expects the previously provisioned Ubuntu monitor and users. Inspect it before running with administrator access.
 
@@ -57,3 +57,44 @@ The pinned release is NousResearch/hermes-agent v1.1.2 using Python 3.14.11. Its
     sudo systemctl disable --now spotlab-control spotlab-explain.socket
 
 Stopping the controller does not reset a previous pause. Resume before disabling if appropriate. To revoke access use BotFather's token revocation and the Nous account's connected apps. No user secrets belong in Git or chat.
+
+## Manual paper orders and analysis reviews
+
+Type `/` in the owner's private chat. On startup the controller registers the command list for that chat and verifies it through Telegram. The commands still work when a Telegram client has cached an older menu.
+
+### Try a purchase
+
+1. Send `/draft Buy Bitcoin with 100 USDT, stop loss 2%, take profit 5%`. The question goes to free Hermes. The response must match a narrow order format and the amount and percentage values in the request. Check the asset and which percentage was assigned to each exit. A model can misunderstand the wording.
+2. Alternatively send `/order buy BTC with 100 USDT SL 2% TP 5%` or `/order convert 100 USDT to BTC SL 2% TP 5%`. These routes use Python and public quotes without an AI call.
+3. Check the paper label, side, asset, size, fee and exit prices. Use Telegram's Reply action on that exact preview and type `yes`. A standalone yes does nothing. Send `/cancel` or `no` to discard the pending action. A new order replaces the previous preview. Approval expires, is consumed once and cannot survive a controller restart.
+4. Check `/portfolio` for remaining manual cash, holdings and the last three manual closes. Use `/order sell BTC` to preview selling the entire manual BTC position, then confirm. This wallet is separate from /results and the channel experiment.
+
+Only `/order hold BTC with 100 USDT` explicitly requests a holding with no automatic stop or target. Review the warning and confirm it. Ordinary manual buys require a stop. Hermes cannot create a holding. The manual wallet starts with 1,000 virtual USDT, uses 1× spot, and allows five different assets, one position each. Direct asset-to-asset conversions, live account balances, withdrawals, borrowing and private Bybit API calls are unavailable. To rotate between assets, confirm a sale to USDT and then a separate purchase.
+
+Python caches [instrument rules](https://bybit-exchange.github.io/docs/v5/market/instrument) for 15 minutes and refreshes them at confirmation. It uses the public [order book](https://bybit-exchange.github.io/docs/v5/market/orderbook) for an executable-side estimate, rejects stale quotes and checks best-level size. Buying with 100 USDT at an illustrative price of 100 sets a 2% stop at 98 and 5% target at 105. Quantity rounds down to fit the budget including the simulated 0.1% fee. Stops round up to the tick and targets round down. Size and percentages recalculate from the confirmation quote within the allowed drift. Confirming includes the automatic exits shown. The controller checks protected positions at the bid in a loop with a three-second delay between passes. Outages, thin markets and polling gaps can cause missed triggers or worse fills. Automatic exits assume the full remaining quantity can fill at the observed bid.
+
+### Optional channel reviews
+
+The existing three-strategy experiment continues to run on its original eligible signal templates. This extra path only handles selected posts that did not pass the normal parser. An analysis label alone never opens a position. A fresh single-symbol post with trading cues can be considered. The filter skips forwards, replies, edits, common conditional language, promotions, results and conflicting directions. No chart pixels are used. Edits withdraw queued proposals when observed. Deleted posts and unrelated follow-up messages are not a reliable cancellation mechanism.
+
+The monitor holds up to 25 filtered candidates for five minutes in memory and in the restricted local snapshot. It strips recognized links, handles and contact entities. Names and other sensitive information can remain. The snapshot can persist until the next successful publish. Filtered text stays out of the sample journal. The controller stores review IDs for deduplication. With reviews enabled, only selected facts and public market data go to Nous unless caption sharing is also enabled. With captions enabled, filtered candidate text also goes to Nous. Treat channel content and model output as untrusted. Only share material you have permission to process.
+
+The controller estimates stop and target distances from the low and high of 20 completed [15-minute candles](https://bybit-exchange.github.io/docs/v5/market/kline). These are experimental levels, separate from publisher instructions. It rejects unsuitable ranges and checks the estimated reward relative to risk after modeled fees. Free Hermes can abstain or return a case and counterargument. Unsupported replies, missing data and model failures produce no order. The controller rechecks the source snapshot, price and risk before a paper fill. This path supports long spot proposals only. Every accepted proposal needs a direct owner reply and uses the manual wallet. A rationale can be mistaken and does not establish profitability.
+
+### Customize from Telegram
+
+Send `/settings` to see current values and limits. Send a change and reply `yes` directly to its preview. A setting change replaces any pending order. Settings persist in the controller's manual.sqlite database. New installations start with reviews and caption sharing off. The following commands show how to customize them.
+
+| Example | Effect |
+|---|---|
+| `/settings reviews on` | Enable AI review proposals. Use off to disable. |
+| `/settings captions on` | Share filtered captions with Nous. Use off for facts only. |
+| `/settings budget 50` | Set review budget in paper USDT, 5–1,000. |
+| `/settings sources C1,C3` | Review selected channels from /channels, or use all. Does not change the automated experiment. |
+| `/settings cooldown 5` | Minimum minutes between AI review attempts, 1–60. |
+| `/settings maxstop 5` | Maximum proposed stop distance in percent, 1–10. |
+| `/settings reward 1.5` | Minimum estimated reward/risk, 1–5. |
+| `/settings ttl 60` | Confirmation lifetime in seconds, 15–180. |
+| `/settings drift 0.25` | Maximum confirmation price change in percent, 0.05–1. |
+
+The /pause command blocks new entries and reviews while exits continue. /resume restores entries. The bot keeps the original commands separate from AI responses. Neither Hermes nor a channel can issue a confirmation.
