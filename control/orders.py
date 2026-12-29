@@ -430,6 +430,11 @@ class Desk:
             "/order",
             "/cancel",
             "/portfolio",
+            "/validate",
+            "/examples",
+            "/relearn",
+            "/approve",
+            "/disable",
             "/findchannel",
             "/addchannel",
             "/removechannel",
@@ -452,8 +457,17 @@ class Desk:
 
     def route(self, owner, msg, text, word, send, paused):
         cfg = preferences.load(self.db, owner)
-        if word in ("/addchannel", "/removechannel", "/findchannel"):
-            if word != "/findchannel":
+        if word in (
+            "/addchannel",
+            "/removechannel",
+            "/findchannel",
+            "/validate",
+            "/examples",
+            "/approve",
+            "/relearn",
+            "/disable",
+        ):
+            if word not in ("/findchannel", "/validate", "/examples"):
                 self.pending = None
                 self.generation += 1
             arg = text[len(word) :].strip()

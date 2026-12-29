@@ -25,6 +25,11 @@ HELP = """SpotLab • paper trading
 /results  Closed trials after modeled costs
 /open  Simulated positions
 /channels  Tracked channels and stable codes
+/validate  Inspect automatic format checks for C1
+/examples  Inspect examples for C1 F1
+/approve  Confirm one format for automatic paper entries
+/disable  Suspend one format or all for C1
+/relearn  Revoke approvals and rescan C1
 /findchannel  Search your joined broadcast channels by name
 /addchannel  Track a joined channel by username or ID
 /removechannel  Stop tracking a channel by its C code
@@ -288,6 +293,11 @@ def main():
             explain,
             lambda owner, body: send(token, owner, body),
         ),
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=channel_admin.training,
+        args=(VIEW, explain, lambda owner, text: send(token, owner, text)),
         daemon=True,
     ).start()
     worker = None

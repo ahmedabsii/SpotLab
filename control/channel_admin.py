@@ -2,6 +2,7 @@
 
 import json
 import socket
+import time
 from pathlib import Path
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
@@ -56,7 +57,7 @@ def listing(cmd, data):
         meta = data.get("tracked", {}).get(key, {})
         code = meta.get("code", i)
         name = meta.get("title", key)
-        mode = "review only" if key.startswith("extra_") else "original profile"
+        mode = f"/validate C{code}"
         lines.append(
             f"C{code} {name} · {sum(counts.values())} posts · {counts.get('candidate', 0)} candidates · {mode}"
         )
@@ -64,3 +65,26 @@ def listing(cmd, data):
         lines.append(f"More · /channels {page + 1}")
     lines.append("/findchannel name · /addchannel @username · /removechannel C1")
     return "\n".join(lines)
+
+
+def training(view, explain, send):
+    while True:
+        try:
+            data = json.loads(view.read_text())
+            if 0 <= time.time() - data["updated"] < 25:
+                owner = data["owner"]
+                job = request(owner, "training", "")
+                if "notice" in job:
+                    send(owner, job["notice"])
+                if "layout" in job:
+                    answer = explain(dict(layout=job["layout"]))
+                    verdict = (
+                        answer.removeprefix("Hermes · simulation only\n")
+                        .strip()
+                        .lower()
+                    )
+                    if verdict in ("pass", "reject"):
+                        request(owner, "assessed", str(job["fid"]) + " " + verdict)
+        except Exception as exc:
+            print("Training check unavailable", type(exc).__name__, flush=True)
+        time.sleep(15)
