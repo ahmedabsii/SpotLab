@@ -4,6 +4,7 @@ import json
 from decimal import Decimal as D
 from pathlib import Path
 
+from exits import protected
 from sizing import size
 
 NAMES = ("conservative", "balanced", "aggressive")
@@ -39,6 +40,7 @@ def weights(name, n):
 def state(name, s, entry, qty, debt, now):
     w = weights(name, len(s.targets))
     return dict(
+        reference=s.reference,
         side=s.side,
         entry=str(entry),
         qty=str(qty),
@@ -69,6 +71,8 @@ def advance(p, bid, ask, now):
         amount = D(p["left"])
         if sign * (px - D(p["stop"])) <= 0:
             reason = "stop"
+        elif p.get("publisher_exit"):
+            reason = "publisher_exit"
         elif now >= p["expiry"]:
             reason = "timeout"
         elif sign * (px - goal) >= 0:
@@ -100,6 +104,9 @@ class Paper:
     def __init__(self, db):
         self.db = db
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS publisher_exits(
+          source TEXT,message INTEGER,command INTEGER,received REAL,
+          PRIMARY KEY(source,message), UNIQUE(source,command));
         CREATE TABLE IF NOT EXISTS trials(
           source TEXT, message INTEGER, style TEXT, pair TEXT, opened REAL,
           closed REAL, pnl TEXT, payload TEXT, PRIMARY KEY(source,message,style));
@@ -116,6 +123,12 @@ class Paper:
         }
 
     def enter(self, source, mid, s, book, row, now):
+        if not protected(s, book):
+            return "invalid_stop"
+        if self.db.execute(
+            "SELECT 1 FROM publisher_exits WHERE source=? AND message=?", (source, mid)
+        ).fetchone():
+            return "publisher_cancelled"
         if self.active:
             return "paper_busy"
         if self.db.execute(
@@ -170,14 +183,16 @@ class Paper:
         if pair not in self.active or not book or not 0 <= now - book[2] <= 4:
             return
         rows = self.db.execute(
-            "SELECT source,message,style,payload FROM trials WHERE pair=? AND closed IS NULL",
+            "SELECT source,message,style,payload,command FROM trials LEFT JOIN publisher_exits USING(source,message) WHERE pair=? AND closed IS NULL",
             (pair,),
         ).fetchall()
         changes = []
-        for source, mid, name, data in rows:
+        for source, mid, name, data, command in rows:
             p = json.loads(data)
             if book[2] < p["opened"]:
                 continue
+            if command is not None:
+                p["publisher_exit"] = True
             trades = advance(p, *book[:2], now)
             if trades:
                 changes.append(((source, mid, name), p, trades))

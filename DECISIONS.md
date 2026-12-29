@@ -102,3 +102,7 @@ Chose a deterministic private Telegram interface that works independently of inf
 ## GitHub migration, Docker and CI
 
 Created a private, sanitized repository. The server uses the original private configuration. Checked-in channel IDs are synthetic and the service requires an external mapping. The offline replay found a working-directory dependency that was corrected by resolving settings and fixtures relative to their modules. The container passed all 30 tests locally. Runtime inspection confirmed UID 10001, zero effective capabilities and only loopback. See [deployment decision](DOCKER.md) and [milestones](MILESTONES.md).
+
+## 16. Keep emergency exits separate from entry parsing
+
+Use a strict command linked to an original signal and persist its identity before simulating a close. This lets a publisher end an existing trade without allowing edits to create exposure. Revalidate the protective stop at the final entry boundary. The trade-off is that free-form warnings require human attention. See monitor/PAPER.md for examples and monitor/test_exits.py for replay tests.
