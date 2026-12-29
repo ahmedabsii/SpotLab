@@ -53,3 +53,17 @@ A fictional long enters at 100 with a stop at 95. Targets are 105, 110, 115 and 
 The service consumes fresh bid/ask snapshots, closing longs against bid and shorts against ask. A gap over several targets fills each at its target. Stops and timeouts use the next observed executable side and can lose more than the planned risk. Fixed assumptions are 0.1% per side and 0.01% per started borrowing hour on simulated principal. The model does not simulate liquidation, order-book depth, partial exchange fills, actual loan availability or minimum sizes on partial exits. It assumes fractional target allocations. Neither real account permissions nor profitability are established.
 
 The trials and fills tables in /var/lib/spotlab-monitor/samples.sqlite persist across restarts. They retain structured trade data until the experiment is archived. Each batch commits atomically. Active pairs are resubscribed on restart. Any price crossing during a disconnected interval can be missed. No fresh price means no fill. An unavailable or suspended instrument can leave a simulation waiting. Check the status and service logs. The monitor guide covers service start and stop commands.
+
+## Publisher exits and mandatory stops (issue #16)
+
+The parser requires a stop. The paper engine checks again before writing any position. The stop must be finite and positive, below both the entry range and bid for longs, or above both the range and ask for shorts. A later edit cannot remove or move it.
+
+The listener runs exits.request before looking for new entries. The following examples use synthetic data.
+
+- Reply directly to the original signal with `Close now`, `Exit immediately`, `Get out now` or `اخرج من الصفقة الآن`.
+- Replace the original text with a supported command, or append the command on its own final line to a valid matching ticket.
+- In the same channel, post `Close #B001 now` for a matching signal reference.
+
+The command must arrive within 60 seconds and match a single open or waiting signal. Forwarded posts, partial closes, commentary, TP updates and standalone coin names cannot trigger this action. Other wording can be missed. No language model makes the decision. The filter uses the channel identity, so it cannot distinguish individual admins posting as that channel.
+
+A valid exit cancels a pending entry or closes the remaining quantity across the three strategies, even when new entries are paused. SQLite records the request by channel and original message before attempting a fill. A usable quote must be at most four seconds old and timestamped at or after entry. Without one the request survives restart and waits for a fresh quote. A crossed stop takes priority. Inspect publisher_exits for requests and fills.reason for outcomes. These are simulated fills. A disconnected listener can miss commands and price crossings.
