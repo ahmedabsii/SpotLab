@@ -59,3 +59,123 @@ class Control(unittest.TestCase):
         p["balanced"]["net"] = "send this text"
         with self.assertRaises(ValueError):
             explain.summary(p)
+
+
+class Ask(unittest.TestCase):
+    def setUp(self):
+        paper = {
+            name: dict(closed=0, wins=0, net="0")
+            for name in ("conservative", "balanced", "aggressive")
+        }
+        channels = {f"private_alias_{i}": dict(candidate=i) for i in range(5)}
+        self.data = dict(
+            owner=777777777,
+            updated=time.time(),
+            paper=paper,
+            channels=channels,
+            open=["sensitive position"],
+            by_channel={k: paper for k in channels},
+            latest={},
+            market=[1, 2, 3, 4],
+        )
+
+    def test_question_only_and_numbered_stats(self):
+        with (
+            patch.object(bot, "explain", return_value="/pause") as worker,
+            patch.object(bot, "PAUSE") as pause,
+        ):
+            self.assertEqual(bot.respond("/ask كيف كانت النتائج؟", self.data), "/pause")
+            payload = worker.call_args.args[0]
+            self.assertNotIn("private_alias", str(payload))
+            self.assertNotIn("777777777", str(payload))
+            self.assertNotIn("sensitive", str(payload))
+            prompt = explain.build_prompt(payload)
+            self.assertIn("كيف كانت النتائج؟", prompt)
+            self.assertIn("C5: last 30 days 4 posts", prompt)
+            self.assertIn("C5 private_alias_4", bot.respond("/channels", self.data))
+            pause.touch.assert_not_called()
+
+    def test_invalid_questions(self):
+        with patch.object(bot, "explain") as worker:
+            for cmd in [
+                "/ask",
+                "/ask   ",
+                "/ask " + "x" * 1001,
+                "/asking hi",
+                "/ask@another_bot test",
+            ]:
+                bot.respond(cmd, self.data)
+            self.data["updated"] -= 50
+            self.assertIn("stale", bot.respond("/ask hello", self.data))
+            worker.assert_not_called()
+
+    def test_unsafe_stats(self):
+        payload = bot.ask_payload("hello", self.data)
+        payload["latest"] = {"balanced": dict(reason="arbitrary text", net="0")}
+        with self.assertRaises(ValueError):
+            explain.build_prompt(payload)
+        payload["latest"] = {}
+        payload["channels"][0]["posts"] = "text"
+        with self.assertRaises(ValueError):
+            explain.build_prompt(payload)
+
+    def test_no_paid_or_tool_fallback(self):
+        import sys
+        from unittest.mock import MagicMock
+
+        sdk = MagicMock()
+        modules = {
+            name: sdk
+            for name in [
+                "hermes_cli",
+                "hermes_cli.auth",
+                "hermes_cli.models",
+                "hermes_cli.models_pricing",
+                "run_agent",
+            ]
+        }
+        with patch.dict(sys.modules, modules):
+            payload = bot.ask_payload("hello", self.data)
+            sdk.check_nous_free_tier.return_value = False
+            self.assertIn("not been verified", explain.explain(payload))
+            sdk.resolve_nous_runtime_credentials.assert_not_called()
+            sdk.check_nous_free_tier.return_value = True
+            sdk.get_pricing_for_provider.return_value = {
+                "paid": dict(prompt=0, completion=0)
+            }
+            with self.assertRaises(ValueError):
+                explain.explain(payload)
+            sdk.AIAgent.assert_not_called()
+            sdk.get_pricing_for_provider.return_value = {
+                "m:free": dict(prompt=0, completion=0)
+            }
+            agent = sdk.AIAgent.return_value
+            agent.model = "m:free"
+            agent.tools = ["shell"]
+            agent.fallback_model = None
+            with self.assertRaises(ValueError):
+                explain.explain(payload)
+            agent.run_conversation.assert_not_called()
+            agent.tools = []
+            agent.run_conversation.return_value = {"final_response": "answer"}
+            self.assertIn("answer", explain.explain(payload))
+            self.assertEqual(sdk.AIAgent.call_args.kwargs["enabled_toolsets"], [])
+            self.assertIsNone(sdk.AIAgent.call_args.kwargs["fallback_model"])
+
+    def test_busy_worker_does_not_block_status(self):
+        from threading import Event
+
+        gate = Event()
+        with (
+            patch.object(bot, "send") as send,
+            patch.object(bot, "explain", side_effect=lambda _: gate.wait(2)),
+        ):
+            worker = bot.dispatch("fake", "/ask hello", self.data, None)
+            try:
+                bot.dispatch("fake", "/ask hello", self.data, worker)
+                self.assertIn("another request", send.call_args.args[2])
+                bot.dispatch("fake", "/status", self.data, worker)
+                self.assertIn("Paper entries", send.call_args.args[2])
+            finally:
+                gate.set()
+                worker.join(3)

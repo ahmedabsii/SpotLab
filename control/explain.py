@@ -1,4 +1,4 @@
-"""One-shot socket worker for sealed, numerical paper results."""
+"""One-shot socket worker for paper explanations and read-only questions."""
 
 import contextlib
 import io
@@ -44,13 +44,61 @@ def free_model(prices):
     raise ValueError("no free model")
 
 
+def count(n):
+    if type(n) is not int or n < 0:
+        raise ValueError()
+    return n
+
+
+def build_prompt(value):
+    if "question" not in value:
+        return (
+            "Explain these simulated results to a student in under 100 words. These are all-time realized totals. Warn about sample size and differing close counts. No predictions or recommendations.\n"
+            + summary(value)
+        )
+    q = value["question"]
+    if (
+        not isinstance(q, str)
+        or not q.strip()
+        or len(q) > 1000
+        or len(value["channels"]) != 5
+    ):
+        raise ValueError()
+    lines = [
+        "Answer the owner's question in their language in under 150 words. You are a read-only tutor. "
+        "You cannot perform actions, trade, fetch external information or change settings. "
+        "Use only the supplied snapshot for SpotLab facts. Say when data is missing. "
+        "No trade recommendations. Distinguish simulations from real trades. "
+        "The three strategies simulate the same signals. Never pool their results. "
+        "Win rates are undefined without closes. Mention small samples.",
+        f"Open simulations: {count(value['open_count'])}. All-time closed totals:",
+        summary(value["paper"]),
+    ]
+    for name, item in value["latest"].items():
+        if (
+            name not in value["paper"]
+            or not re.fullmatch(r"stop|timeout|publisher_exit|TP[0-9]+", item["reason"])
+            or not re.fullmatch(r"-?\d{1,16}(?:\.\d{1,4})?", item["net"])
+        ):
+            raise ValueError()
+        lines.append(
+            f"Last close {name}: final exit {item['reason']}, whole trade net {item['net']} virtual USDT."
+        )
+    for i, channel in enumerate(value["channels"], 1):
+        lines.append(
+            f"C{i}: last 30 days {count(channel['posts'])} posts and {count(channel['candidates'])} candidates. All-time closed results:"
+        )
+        lines.append(summary(channel["paper"]))
+    return "\n".join(lines) + "\nOwner question: " + q
+
+
 def explain(value):
     from hermes_cli.auth import resolve_nous_runtime_credentials
     from hermes_cli.models import check_nous_free_tier
     from hermes_cli.models_pricing import get_pricing_for_provider
     from run_agent import AIAgent
 
-    prompt = summary(value)
+    prompt = build_prompt(value)
     if check_nous_free_tier(force_fresh=True) is not True:
         return "Free Nous access has not been verified. Use /results."
     creds = resolve_nous_runtime_credentials()
@@ -72,10 +120,7 @@ def explain(value):
     )
     if agent.tools or agent.model != model or getattr(agent, "fallback_model", None):
         raise ValueError("unexpected agent configuration")
-    result = agent.run_conversation(
-        user_message="Explain these simulated results to a student in under 100 words. These are all-time realized totals. Warn about sample size and differing close counts. No predictions or recommendations.\n"
-        + prompt
-    )
+    result = agent.run_conversation(user_message=prompt)
     if result.get("error") or result.get("failed") or not result.get("final_response"):
         raise ValueError()
     return "Hermes · simulation only\n" + result["final_response"][:3000]
@@ -87,7 +132,9 @@ if __name__ == "__main__":
     os.dup2(2, 1)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            answer = explain(json.loads(sys.stdin.buffer.readline(4096)))
+            answer = explain(json.loads(sys.stdin.buffer.readline(32768)))
     except Exception:
         answer = "Free Hermes unavailable. Use /results."
-    os.write(output, (json.dumps(dict(answer=answer)) + "\n").encode())
+    os.write(
+        output, (json.dumps(dict(answer=answer), ensure_ascii=False) + "\n").encode()
+    )
