@@ -92,7 +92,7 @@ class Pipeline:
             return "instrument_changed"
         if self.learning:
             if not self.learning.authorized(source, mid, stamp):
-                return "format_shadow"
+                return "monitor_only"
         elif source not in ("profile_a", "profile_b", "profile_c"):
             return "channel_review"
         if self.db.execute(
@@ -174,10 +174,11 @@ class Pipeline:
             if not found:
                 if (
                     kind == "post"
+                    and self.learning.authorized(source, m.id, m.date.timestamp())
                     and not paused()
                     and -1 <= wall - m.date.timestamp() <= 120
                     and caption(m)
-                    and re.search(r"\b(?:SL|STOP[ -]?LOSS)\b", m.raw_text, re.I)
+                    and re.search(r"\b(?:SL|STOP(?:[ -]?LOSS)?)\b", m.raw_text, re.I)
                     and re.search(
                         r"\b(?:ENTRY|LONG|SHORT|BUY|SELL)\b", m.raw_text, re.I
                     )
@@ -196,14 +197,14 @@ class Pipeline:
             if status != "listed":
                 self.save(source, m.id, s, status, None)
                 return "instrument_blocked", s.pair, status
+            if not self.learning.authorized(source, m.id, m.date.timestamp()):
+                self.save(source, m.id, s, "monitor_only", None)
+                return "monitor_only", s.pair, "monitor_only"
             queued = (
                 not paused()
                 and -1 <= wall - m.date.timestamp() <= 120
                 and self.jobs.add(source, m, wall)
             )
-            if not self.learning.authorized(source, m.id, m.date.timestamp()):
-                self.save(source, m.id, s, "format_shadow", None)
-                return "format_shadow", s.pair, "format_shadow"
             return (
                 "candidate",
                 s.pair,

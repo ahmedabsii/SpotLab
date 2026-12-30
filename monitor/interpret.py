@@ -6,9 +6,11 @@ import secrets
 import time
 from decimal import Decimal
 
+from instrument import unsafe
 from review import filtered
 from signals import NUM
-from templates import eligible, recognize
+from summary import paused
+from templates import eligible, generic, recognize
 
 KINDS = {"analysis", "conditional", "update", "exit", "incomplete", "other", "trade"}
 
@@ -17,6 +19,39 @@ def distinct(pairs):
     if len(dict(pairs)) != len(pairs):
         raise ValueError("duplicate key")
     return dict(pairs)
+
+
+def flexible(m):
+    """Rebuild independently labeled facts for a single owner-reviewed ticket."""
+    body = m.raw_text or ""
+    if not eligible(m) or len(body) > 1500 or unsafe(body):
+        return None
+    text = body.upper().translate(str.maketrans("–—−", "---"))
+    if not re.search(r"\b[A-Z0-9]{2,15}/USDT\b", text):
+        return None
+    text = re.sub(
+        r"\b(?:GOING +|OPEN +)?(LONG|SHORT) +([#$]?[A-Z0-9]{2,15}/USDT)\b",
+        r"\2 \1",
+        text,
+    )
+    text = re.sub(r"\b(LONG|SHORT) +(AT|FROM) +(?=\$?\d)", r"\1 | ENTRY: ", text)
+    text = re.sub(
+        r",?\s+(?=(?:ENTRY|TP\d*|TAKE PROFIT|TARGETS?|STOP|SL|LEVERAGE)\b)", "|", text
+    )
+    lines = []
+    for line in re.split(r"[|;\n]|,\s+(?=[A-Z])", text):
+        line = " ".join(line.split())
+        if not line:
+            continue
+        line = re.sub(
+            r"^(ENTRY(?: PRICE| RANGE| ZONE)?|STOP(?: LOSS)?|SL|TP\d*|TARGETS?|TAKE PROFIT|LEVERAGE)(?: +(?:AT|IS|FROM))? *[:=]? +(?=\$?\d)",
+            r"\1: ",
+            line,
+        )
+        line = re.sub(r"^STOP *:", "SL:", line)
+        lines.append(line)
+    setup = generic(lines)
+    return setup if setup and len(setup.targets) <= 12 else None
 
 
 def verify(m, answer):
@@ -44,9 +79,9 @@ def verify(m, answer):
     if any(type(n) is not str or not re.fullmatch(NUM, n) for n in values):
         return "invalid"
     found = recognize(m)
-    if not found:
+    s = found[1] if found else flexible(m)
+    if not s:
         return "unverified"
-    s = found[1]
     if (
         data["base"] != s.pair[:-4]
         or data["side"] != s.side
@@ -60,7 +95,7 @@ def verify(m, answer):
         or not 1 <= s.leverage <= 3
     ):
         return "mismatch"
-    return "verified"
+    return "verified" if found else "review"
 
 
 def caption(m):
@@ -76,11 +111,17 @@ class Jobs:
     def __init__(self, pipe):
         self.pipe = pipe
         self.pending = {}
+        self.reviews = {}
         pipe.db.execute(
             "CREATE TABLE IF NOT EXISTS interpretations(source TEXT,mid INTEGER,stamp REAL,status TEXT,ms INTEGER,PRIMARY KEY(source,mid))"
         )
 
     def expire(self, source=None, mid=None):
+        for key, (src, m, start, s) in list(self.reviews.items()):
+            if time.time() - start > 90 or (
+                source == src and (mid is None or m.id == mid)
+            ):
+                self.reviews.pop(key)
         for key, (src, m, start, _) in list(self.pending.items()):
             if time.time() - start > 90 or (
                 src == source and (mid is None or mid == m.id)
@@ -101,7 +142,14 @@ class Jobs:
 
     def add(self, source, m, start):
         self.expire()
-        if len(self.pending) >= 12 or not caption(m):
+        if (
+            len(self.pending) >= 12
+            or not caption(m)
+            or any(
+                src == source and old.id == m.id
+                for src, old, _, _ in self.pending.values()
+            )
+        ):
             self.log(source, m, start, "skipped")
             return False
         self.pending[secrets.token_hex(16)] = (source, m, start, False)
@@ -129,6 +177,26 @@ class Jobs:
         status = verify(m, answer)
         self.log(src, m, start, status)
         if (
+            status == "review"
+            and not paused()
+            and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
+        ):
+            s = flexible(m)
+            if self.pipe.feed.status(s.pair) != "listed":
+                return {"status": "instrument_blocked"}
+            code = self.pipe.db.execute(
+                "SELECT code FROM tracked WHERE source=?", (src,)
+            ).fetchone()[0]
+            token = secrets.token_hex(16)
+            self.reviews[token] = (src, m, start, s)
+            self.pipe.feed.want(s.pair)
+            return dict(
+                status="review",
+                review=token,
+                preview=f"C{code} · post {m.id} · Confirm PAPER only · unfamiliar wording\n{s.pair} {s.side} · {s.low}–{s.high} · stop {s.stop} · targets {' / '.join(map(str, s.targets))} · max {s.leverage}x\nThree strategies · risk sizing at fill. Check the original.\nFiltered caption\n{caption(m)}",
+            )
+
+        if (
             status == "verified"
             and self.pipe.db.execute(
                 "SELECT 1 FROM tracked WHERE source=? AND active=1 AND since<=?",
@@ -139,3 +207,19 @@ class Jobs:
             if self.pipe.learning.authorized(src, m.id, m.date.timestamp()):
                 self.pipe.advance(src, m, s, time.time(), "candidate")
         return {"status": status}
+
+    def confirm(self, key):
+        self.expire()
+        record = self.reviews.pop(key, None)
+        if record:
+            src, m, start, s = record
+            if (
+                not paused()
+                and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
+                and flexible(m) == s
+            ):
+                label, _, status = self.pipe.advance(
+                    src, m, s, time.time(), "candidate"
+                )
+                return {"message": f"Paper signal · {status or label}. See /checks."}
+        return {"message": "Signal expired or withdrawn. No entry."}

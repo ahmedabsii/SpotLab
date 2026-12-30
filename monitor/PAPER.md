@@ -12,7 +12,7 @@ The service status comes first. Each channel shows classifications and public ch
 
 ## Which posts can qualify?
 
-The deployed monitor requires an approved channel-specific format. Each source begins in shadow. See [automatic format validation](../control/README.md#automatic-format-validation) for the full evidence and approval requirements. Memory-only regression fixtures may exercise the original parser paths. The persistent paper journal cannot enable fixture mode.
+The deployed monitor requires [channel consent](../control/README.md#channel-consent-and-review) and independent verification for every paper ticket. Memory-only regression fixtures may exercise the original parser paths. The persistent paper journal cannot enable fixture mode.
 
 ## Controlled experiment
 

@@ -22,15 +22,15 @@ VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
 HELP = """SpotLab • paper trading
 /settings  Review budget, channels, risk filters and confirmation settings
+/usage  Daily signal checks and remaining local allowance
 /status  Monitor health
 /results  Closed trials after modeled costs
-/open  Simulated positions
+/open  Open channel trades and manual holdings
 /channels  Tracked channels and stable codes
-/validate  Inspect automatic format checks for C1
-/examples  Inspect examples for C1 F1
-/approve  Confirm one format for automatic paper entries
-/disable  Suspend one format or all for C1
-/relearn  Revoke approvals and rescan C1
+/validate  Show C1 live verification results
+/approve  Enable automatic paper entries for C1
+/disable  Stop automatic paper entries for C1
+/backtest  Study up to 200 past posts for C1 without AI
 /findchannel  Search your joined broadcast channels by name
 /addchannel  Track a joined channel by username or ID
 /removechannel  Stop tracking a channel by its C code
@@ -163,11 +163,13 @@ def respond(command, data):
         return "New paper entries enabled. All signal checks still apply."
     if command == "/status":
         pairs, books, updates, reconnects = data["market"]
-        return f"Paper entries {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open simulations\n{pairs} USDT pairs · {books} fresh books\n{updates} updates · {reconnects} reconnects"
+        return f"Paper entries globally {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open channel simulations\n{pairs} USDT pairs · {books} fresh books\n{updates} updates · {reconnects} reconnects"
     if command == "/open":
-        return "\n".join(data["open"]) or "No open paper positions."
+        return "Channel strategies\n" + (
+            "\n".join(data["open"]) or "No open channel positions."
+        )
     if command == "/results":
-        return "Closed simulations · net USDT\n" + "\n".join(
+        return "Closed channel simulations · net USDT\n" + "\n".join(
             f"{k}  {p['net']} · {p['wins']}/{p['closed']} wins"
             for k, p in data["paper"].items()
         )
@@ -202,13 +204,22 @@ def api(token, method, payload):
     return reply["result"]
 
 
-def send(token, owner, text):
+def send(token, owner, text, keyboard=None):
+    if "Reply yes to this message within " in text:
+        keyboard = [
+            [
+                dict(text="Confirm", callback_data="yes"),
+                dict(text="Cancel", callback_data="no"),
+            ]
+        ]
+    extra = {"reply_markup": {"inline_keyboard": keyboard}} if keyboard else {}
     return api(
         token,
         "sendMessage",
         dict(
             chat_id=owner,
             text=text,
+            **extra,
             protect_content=True,
             link_preview_options={"is_disabled": True},
         ),
@@ -291,7 +302,7 @@ def register_menu(token):
             time.sleep(30)
 
 
-def signals():
+def signals(desk, token):
     db = orders.connect(orders.DB)
     db.execute(
         "CREATE TABLE IF NOT EXISTS signal_budget(day INTEGER PRIMARY KEY,used INTEGER)"
@@ -321,15 +332,130 @@ def signals():
                 (day,),
             )
             db.commit()
+            generation = desk.generation
             answer = explain({"signal": job["signal"]})
             if preferences.load(db, owner) == cfg and not PAUSE.exists():
-                channel_admin.request(
+                result = channel_admin.request(
                     owner,
                     "interpreted",
                     json.dumps(dict(key=job["key"], answer=answer)),
                 )
+                if result.get("review"):
+                    desk.offer_signal(
+                        owner,
+                        result,
+                        lambda body: send(token, owner, body),
+                        cfg,
+                        generation,
+                    )
         except Exception:
             time.sleep(3)
+
+
+def usage(db, owner):
+    cfg = preferences.load(db, owner)
+    limit = int(cfg["signals"])
+    row = db.execute(
+        "SELECT used FROM signal_budget WHERE day=?", (int(time.time() // 86400),)
+    ).fetchone()
+    used = row[0] if row else 0
+    return (
+        f"Signal checks today · {used} used · {max(0, limit - used)} of {limit} left. Resets at 00:00 UTC.\n"
+        "Local limit only. Nous token balance is unavailable. /ask, drafts and analysis reviews are separate. No AI used for this reply."
+    )
+
+
+def account(db, owner, cmd, data):
+    if cmd == "/usage" or re.match(
+        r"(?i)^/ask\s+.*(?:\b(?:usage|quota)\b|(?:free|remaining|hermes|nous).*\b(?:tokens?|credits?)\b|\b(?:tokens?|credits?) (?:left|remaining)\b)",
+        cmd,
+    ):
+        return usage(db, owner)
+    if cmd not in ("/open", "/results", "/status"):
+        return None
+    current = orders.positions(db, owner)
+    text = respond(cmd, data)
+    if cmd == "/open":
+        return text + "\n\n" + orders.portfolio(db, owner)
+    if cmd == "/status":
+        count = sum(1 for c in data.get("tracked", {}).values() if c.get("automatic"))
+        return (
+            text
+            + f"\n{len(current)} manual holdings · {count} channels approved for paper automation"
+        )
+    closed = [
+        Decimal(row[0])
+        for row in db.execute(
+            "SELECT net FROM manual WHERE owner=? AND closed IS NOT NULL", (owner,)
+        )
+    ]
+    return (
+        text
+        + f"\n\nManual paper wallet · {len(closed)} closed · {sum(closed, Decimal(0)):.4f} USDT realized · {len(current)} open. See /portfolio."
+    )
+
+
+def callback(token, query, owner, desk):
+    message = query.get("message") or {}
+    chat = message.get("chat") or {}
+    if (
+        query.get("from", {}).get("id") != owner
+        or chat.get("id") != owner
+        or chat.get("type") != "private"
+    ):
+        return
+    action = query.get("data", "")
+    mid = message.get("message_id")
+    if not mid:
+        return
+    api(token, "answerCallbackQuery", dict(callback_query_id=query["id"]))
+    if action in ("yes", "no"):
+        with desk.lock:
+            if not desk.pending or desk.pending[:2] != (owner, mid):
+                send(
+                    token,
+                    owner,
+                    "That preview is no longer active. Use the most recent preview.",
+                )
+                return
+            msg = dict(
+                text=action, message_id=mid, reply_to_message=dict(message_id=mid)
+            )
+            desk._handle(
+                owner, msg, lambda body: send(token, owner, body), PAUSE.exists
+            )
+        return
+    if re.fullmatch(
+        r"(?:validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}", action
+    ):
+        desk.handle(
+            owner,
+            dict(text="/" + action, message_id=mid),
+            lambda body: send(token, owner, body),
+            PAUSE.exists,
+        )
+
+
+def picker(token, owner, cmd, data):
+    if cmd not in ("/validate", "/approve", "/disable", "/backtest", "/removechannel"):
+        return False
+    options = [
+        dict(
+            text=f"C{v['code']} · {v['title'][:35]}",
+            callback_data=cmd[1:] + f" C{v['code']}",
+        )
+        for v in data.get("tracked", {}).values()
+    ]
+    if not options:
+        send(token, owner, "No active channels. Use /addchannel.")
+    else:
+        send(
+            token,
+            owner,
+            f"Choose a channel for {cmd} or type {cmd} C1.",
+            [[b] for b in options[:30]],
+        )
+    return True
 
 
 def main():
@@ -351,11 +477,14 @@ def main():
         daemon=True,
     ).start()
     threading.Thread(
-        target=channel_admin.training,
-        args=(VIEW, explain, lambda owner, text: send(token, owner, text)),
+        target=channel_admin.notices,
+        args=(VIEW, lambda owner, text: send(token, owner, text)),
         daemon=True,
     ).start()
-    threading.Thread(target=signals, daemon=True).start()
+    desk.db.execute(
+        "CREATE TABLE IF NOT EXISTS signal_budget(day INTEGER PRIMARY KEY,used INTEGER)"
+    )
+    threading.Thread(target=signals, args=(desk, token), daemon=True).start()
     worker = None
     offset = 0
     while True:
@@ -363,20 +492,48 @@ def main():
             for update in api(
                 token,
                 "getUpdates",
-                dict(timeout=25, offset=offset, allowed_updates=["message"]),
+                dict(
+                    timeout=25,
+                    offset=offset,
+                    allowed_updates=["message", "callback_query"],
+                ),
             ):
                 offset = update["update_id"] + 1
                 msg = update.get("message", {})
                 data = json.loads(VIEW.read_text())
                 owner = data["owner"]
+                if "callback_query" in update:
+                    callback(token, update["callback_query"], owner, desk)
+                    continue
                 if not allowed(msg, owner, time.time()):
                     continue
                 cmd = msg.get("text", "").strip()
+                if not cmd:
+                    continue
+                if cmd.startswith("/"):
+                    parts = cmd.split(maxsplit=1)
+                    cmd = " ".join([parts[0].lower(), *parts[1:]])
+                    if parts[0].lower() == "/examples":
+                        cmd = "/validate" + (
+                            " " + parts[1].split()[0] if len(parts) > 1 else ""
+                        )
+                    msg = dict(msg, text=cmd)
+                if picker(token, owner, cmd, data):
+                    continue
+                local = account(desk.db, owner, cmd, data)
+                if local:
+                    send(token, owner, local)
+                    continue
                 if cmd and desk.handle(
                     owner, msg, lambda body: send(token, owner, body), PAUSE.exists
                 ):
                     continue
                 if not cmd.startswith("/"):
+                    send(
+                        token,
+                        owner,
+                        "Use /ask followed by a question for Hermes, /usage for local limits or /help for commands. No text sent to AI.",
+                    )
                     continue
                 worker = dispatch(token, cmd, data, worker, desk, msg["message_id"])
         except Exception as e:
