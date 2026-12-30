@@ -397,6 +397,26 @@ class Desk:
             self.review_gate = gate
             return True
 
+    def offer_signal(self, owner, result, send, cfg, generation):
+        with self.lock:
+            if generation != self.generation or preferences.load(self.db, owner) != cfg:
+                return
+            if self.pending and time.monotonic() - self.pending[2] < int(cfg["ttl"]):
+                return
+            started = time.monotonic()
+            reply = send(
+                result["preview"]
+                + f"\nReply yes to this message within {min(90, int(cfg['ttl']))}s or /cancel."
+            )
+            self.pending = (
+                owner,
+                reply["message_id"],
+                started,
+                None,
+                "signal",
+                (result["review"], cfg),
+            )
+
     def begin_draft(self):
         with self.lock:
             self.pending = None
@@ -431,8 +451,7 @@ class Desk:
             "/cancel",
             "/portfolio",
             "/validate",
-            "/examples",
-            "/relearn",
+            "/backtest",
             "/approve",
             "/disable",
             "/findchannel",
@@ -462,12 +481,14 @@ class Desk:
             "/removechannel",
             "/findchannel",
             "/validate",
-            "/examples",
+            "/backtest",
             "/approve",
-            "/relearn",
             "/disable",
         ):
-            if word not in ("/findchannel", "/validate", "/examples"):
+            replacing = self.pending and time.monotonic() - self.pending[2] < int(
+                cfg["ttl"]
+            )
+            if word not in ("/findchannel", "/validate", "/backtest"):
                 self.pending = None
                 self.generation += 1
             arg = text[len(word) :].strip()
@@ -478,7 +499,12 @@ class Desk:
                 return result["message"]
             started = time.monotonic()
             reply = send(
-                result["message"]
+                (
+                    "This replaces your previous unconfirmed preview.\n"
+                    if replacing
+                    else ""
+                )
+                + result["message"]
                 + f"\nReply yes to this message within {cfg['ttl']}s or /cancel."
             )
             self.pending = (
@@ -546,10 +572,18 @@ class Desk:
             raise Reject("No pending preview. Use /order.")
         who, mid, start, request, params, previous = self.pending
         if owner != who or (msg.get("reply_to_message") or {}).get("message_id") != mid:
-            raise Reject("Reply yes directly to the current preview.")
+            raise Reject(
+                "Tap Confirm on the current preview or swipe that message and reply yes."
+            )
         self.pending = None
         if time.monotonic() - start >= int(cfg["ttl"]):
             raise Reject("Preview expired. Request another.")
+        if params == "signal":
+            if paused() or cfg != previous[1] or time.monotonic() - start >= 90:
+                return "Signal expired or settings changed."
+            return channel_admin.request(owner, "confirm_signal", previous[0])[
+                "message"
+            ]
         if params == "channel":
             return channel_admin.request(owner, "apply", previous)["message"]
         if params is None:

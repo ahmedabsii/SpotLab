@@ -77,26 +77,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("C8:", explain.build_prompt(bot.ask_payload("test", d)))
 
 
-class Formats(unittest.TestCase):
-    def test_fictional_example(self):
-        example = explain.fictional(
-            "#<ASSET> <SIDE>\nENTRY: <N>-<N>\nTARGET <N>: <N>\nTARGET <N>: <N>\nSTOP LOSS: <N>"
-        )
-        self.assertIn("#DEMO LONG", example)
-        self.assertIn("TARGET 2: 104", example)
-        self.assertNotIn("<N>", example)
-        self.assertIn("STOP LOSS: 95", example)
-
-    def test_template_prompt(self):
-        self.assertIn(
-            "PASS",
-            explain.build_prompt(
-                dict(layout="<ASSET> <SIDE>\nENTRY: <N>\nSL: <N>\nTP: <N>")
-            ),
-        )
-        with self.assertRaises(ValueError):
-            explain.build_prompt(dict(layout="https://private"))
-
+class Confirmations(unittest.TestCase):
     def test_owner_confirmation(self):
         db = orders.connect(":memory:")
         self.addCleanup(db.close)
@@ -116,8 +97,85 @@ class Formats(unittest.TestCase):
             "request",
             side_effect=[dict(ticket="t", message="Enable?"), dict(message="enabled")],
         ) as rpc:
-            chat("/approve C1 F1", 0)
+            chat("/approve C1", 0)
             chat("yes", 87)
             self.assertEqual(rpc.call_count, 1)
             chat("yes", 88)
             rpc.assert_called_with(9, "apply", "t")
+
+
+class ChatFlow(unittest.TestCase):
+    def setUp(self):
+        self.db = orders.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.desk = orders.Desk(self.db, None)
+        self.db.execute(
+            "CREATE TABLE signal_budget(day INTEGER PRIMARY KEY,used INTEGER)"
+        )
+
+    def test_private_buttons(self):
+        q = dict(
+            id="x",
+            data="yes",
+            message=dict(message_id=87, chat=dict(id=9, type="private")),
+        )
+        q["from"] = dict(id=9)
+        self.desk.handle(
+            9,
+            dict(text="/settings signals 3", message_id=12),
+            Mock(return_value=dict(message_id=88)),
+            lambda: False,
+        )
+        with patch.object(bot, "api"), patch.object(bot, "send"):
+            bot.callback("x", q, 9, self.desk)
+            self.assertTrue(self.desk.pending)
+            q["message"]["message_id"] = 88
+            q["from"]["id"] = 10
+            bot.callback("x", q, 9, self.desk)
+            self.assertTrue(self.desk.pending)
+            q["from"]["id"] = 9
+            bot.callback("x", q, 9, self.desk)
+            self.assertFalse(self.desk.pending)
+            self.assertEqual(preferences.load(self.db, 9)["signals"], "3")
+
+    def test_hold_and_usage(self):
+        import time
+
+        self.db.execute(
+            "INSERT INTO manual(owner,base,qty,price,cost,stop,opened,request) VALUES(9,'BTC','1','9','9','off',0,1)"
+        )
+        data = dict(updated=time.time(), open=[], paper={})
+        self.assertIn("BTC", bot.account(self.db, 9, "/open", data))
+        self.assertIn("1 open", bot.account(self.db, 9, "/results", data))
+        with patch.object(bot, "explain") as ai:
+            self.assertIn(
+                "5 of 5", bot.account(self.db, 9, "/ask how much usage left", data)
+            )
+            ai.assert_not_called()
+
+    def test_picker(self):
+        with patch.object(bot, "send") as send:
+            self.assertTrue(
+                bot.picker(
+                    "x",
+                    9,
+                    "/validate",
+                    dict(tracked={"demo": dict(code=7, title="Demo")}),
+                )
+            )
+            self.assertEqual(
+                send.call_args.args[3][0][0]["callback_data"], "validate C7"
+            )
+
+    def test_buttons_attached_to_preview_only(self):
+        with patch.object(bot, "api") as api:
+            bot.send("t", 9, "Reply yes to this message within 60s or /cancel.")
+            self.assertEqual(
+                [
+                    b["callback_data"]
+                    for b in api.call_args.args[2]["reply_markup"]["inline_keyboard"][0]
+                ],
+                ["yes", "no"],
+            )
+            bot.send("t", 9, "No pending preview.")
+            self.assertNotIn("reply_markup", api.call_args.args[2])
