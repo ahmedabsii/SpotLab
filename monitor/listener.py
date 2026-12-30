@@ -113,7 +113,6 @@ async def main():
         print("Telegram authenticated. Active channel filters:", len(registry.active))
         task = asyncio.gather(
             pipe.run(),
-            pipe.learning.run(registry),
             registry.audit.run(
                 registry, Path(os.environ["STATE_DIRECTORY"]) / "audit.once"
             ),

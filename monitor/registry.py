@@ -10,6 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from audit import Audit
+from backtest import Study
 from summary import PROFILES, publish
 
 
@@ -24,6 +25,10 @@ class Registry:
         self.db, self.pipe, self.client = db, pipe, client
         self.ticket = None
         self.audit = Audit()
+        self.study = Study()
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS consent(source TEXT PRIMARY KEY,enabled INTEGER NOT NULL)"
+        )
         db.execute("""CREATE TABLE IF NOT EXISTS tracked(
           code INTEGER PRIMARY KEY, peer INTEGER UNIQUE NOT NULL, source TEXT UNIQUE NOT NULL,
           title TEXT NOT NULL, active INTEGER NOT NULL, since INTEGER NOT NULL)""")
@@ -72,19 +77,17 @@ class Registry:
             return self.audit.take(**json.loads(arg))
         if op == "signal":
             return self.pipe.jobs.claim(arg)
+        if op == "confirm_signal":
+            return self.pipe.jobs.confirm(arg)
         if op == "interpreted":
             return self.pipe.jobs.finish(**json.loads(arg))
-        if op == "training":
-            return self.pipe.learning.work()
-        if op == "assessed":
-            match = re.fullmatch(r"([0-9]+) (pass|reject)", arg)
-            if match:
-                self.db.execute(
-                    "UPDATE layouts SET ai=? WHERE id=? AND ai='waiting'",
-                    (match[2], int(match[1])),
-                )
-            return {}
-        if op in ("validate", "examples", "relearn", "approve", "disable"):
+        if op == "backtest":
+            return {"message": self.study.start(self, arg)}
+        if op == "notice":
+            result = self.study.result
+            self.study.result = None
+            return {"notice": result} if result else {}
+        if op in ("validate", "approve", "disable"):
             message, confirm = self.pipe.learning.command(op, arg)
             if not confirm:
                 return {"message": message}
@@ -99,7 +102,9 @@ class Registry:
             if time.monotonic() >= expiry:
                 return {"message": "Preview expired."}
             if enable is None:
-                return {"message": self.pipe.learning.command(peer, title, True)[0]}
+                message = self.pipe.learning.command(peer, title, True)[0]
+                publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))
+                return {"message": message}
             return {"message": self.apply(enable, peer, title)}
         if op == "findchannel":
             matches = []
@@ -160,9 +165,7 @@ class Registry:
         if not enable:
             title = row[1]
         code = f"C{row[0]}" if row else "new"
-        mode = (
-            "Auto-scan up to 200 recent posts locally. New formats need paper approval"
-        )
+        mode = "Enable tracking and automatic PAPER entries for verified signals. No history scan"
         detail = (
             mode + ". Future posts only. Review and caption settings apply."
             if enable
@@ -194,6 +197,7 @@ class Registry:
                 (code, peer, source, title, since),
             )
         self.reload()
+        self.study.cancel(source)
         self.pipe.jobs.expire(source)
         if self.pipe.learning:
             self.pipe.learning.reset(source, enable)

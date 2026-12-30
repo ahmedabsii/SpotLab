@@ -57,7 +57,9 @@ def listing(cmd, data):
         meta = data.get("tracked", {}).get(key, {})
         code = meta.get("code", i)
         name = meta.get("title", key)
-        mode = f"/validate C{code}"
+        mode = (
+            "paper enabled" if meta.get("automatic") else "monitoring only"
+        ) + f" · /validate C{code}"
         lines.append(
             f"C{code} {name} · {sum(counts.values())} posts · {counts.get('candidate', 0)} candidates · {mode}"
         )
@@ -67,24 +69,15 @@ def listing(cmd, data):
     return "\n".join(lines)
 
 
-def training(view, explain, send):
+def notices(view, send):
     while True:
         try:
             data = json.loads(view.read_text())
             if 0 <= time.time() - data["updated"] < 25:
                 owner = data["owner"]
-                job = request(owner, "training", "")
+                job = request(owner, "notice", "")
                 if "notice" in job:
                     send(owner, job["notice"])
-                if "layout" in job:
-                    answer = explain(dict(layout=job["layout"]))
-                    verdict = (
-                        answer.removeprefix("Hermes · simulation only\n")
-                        .strip()
-                        .lower()
-                    )
-                    if verdict in ("pass", "reject"):
-                        request(owner, "assessed", str(job["fid"]) + " " + verdict)
         except Exception as exc:
-            print("Training check unavailable", type(exc).__name__, flush=True)
+            print("Backtest notification unavailable", type(exc).__name__, flush=True)
         time.sleep(15)

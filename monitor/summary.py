@@ -22,9 +22,9 @@ def snapshot(db, owner):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracked'"
     ).fetchone():
         profiles = {
-            source: dict(code=code, title=title)
-            for source, code, title in db.execute(
-                "SELECT source,code,title FROM tracked WHERE active=1 ORDER BY code"
+            source: dict(code=code, title=title, automatic=bool(auto))
+            for source, code, title, auto in db.execute(
+                "SELECT source,code,title,enabled FROM tracked LEFT JOIN consent USING(source) WHERE active=1 ORDER BY code"
             )
         }
     else:
