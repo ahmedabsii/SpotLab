@@ -20,8 +20,8 @@ The monitor and its channel profiles work independently of the control bot. The 
 | /status | Shows market health and whether paper entries are enabled. |
 | /channels | Shows tracked channels and permanent C codes. |
 | /checks | Shows aggregate reasons for entry decisions. |
-| /open | Lists open simulations, remaining quantities and exits. |
-| /results | Shows closed trades only, wins and modeled net USDT. |
+| /open | Lists channel positions and the manual wallet, including unprotected holdings. |
+| /results | Shows closed channel results and separate realized manual results. |
 | /pause | Blocks future entries. Existing positions keep their exits. |
 | /resume | Re-enables eligible entries if the monitor is fresh. |
 | /ask <question> | Sends one question and numbered paper statistics to free Hermes. |
@@ -67,7 +67,7 @@ Type `/` in the owner's private chat. On startup the controller registers the co
 1. Send `/draft Buy Bitcoin with 100 USDT, stop loss 2%, take profit 5%`. The question goes to free Hermes. The response must match a narrow order format and the amount and percentage values in the request. Check the asset and which percentage was assigned to each exit. A model can misunderstand the wording.
 2. Alternatively send `/order buy BTC with 100 USDT SL 2% TP 5%` or `/order convert 100 USDT to BTC SL 2% TP 5%`. These routes use Python and public quotes without an AI call.
 3. Check the paper label, side, asset, size, fee and exit prices. Use Telegram's Reply action on that exact preview and type `yes`. A standalone yes does nothing. Send `/cancel` or `no` to discard the pending action. A new order replaces the previous preview. Approval expires, is consumed once and cannot survive a controller restart.
-4. Check `/portfolio` for remaining manual cash, holdings and the last three manual closes. Use `/order sell BTC` to preview selling the entire manual BTC position, then confirm. This wallet is separate from /results and the channel experiment.
+4. Check `/portfolio` for remaining manual cash, holdings and the last three manual closes. Use `/order sell BTC` to preview selling the entire manual BTC position, then confirm. The wallet and channel strategies have separate ledgers. /results reports each separately.
 
 Only `/order hold BTC with 100 USDT` explicitly requests a holding with no automatic stop or target. Review the warning and confirm it. Ordinary manual buys require a stop. Hermes cannot create a holding. The manual wallet starts with 1,000 virtual USDT, uses 1× spot, and allows five different assets, one position each. Direct asset-to-asset conversions, live account balances, withdrawals, borrowing and private Bybit API calls are unavailable. To rotate between assets, confirm a sale to USDT and then a separate purchase.
 
@@ -75,7 +75,7 @@ Python caches [instrument rules](https://bybit-exchange.github.io/docs/v5/market
 
 ### Optional channel reviews
 
-The three-strategy experiment requires a separately approved format. This extra path only handles selected posts that did not pass the normal parser. An analysis label alone never opens a position. A fresh single-symbol post with trading cues can be considered. The filter skips forwards, replies, edits, common conditional language, promotions, results and conflicting directions. No chart pixels are used. Edits withdraw queued proposals when observed. Deleted posts and unrelated follow-up messages are not a reliable cancellation mechanism.
+The three-strategy experiment requires channel consent. This extra path only handles selected posts that did not pass the normal parser. An analysis label alone never opens a position. A fresh single-symbol post with trading cues can be considered. The filter skips forwards, replies, edits, common conditional language, promotions, results and conflicting directions. No chart pixels are used. Edits withdraw queued proposals when observed. Deleted posts and unrelated follow-up messages are not a reliable cancellation mechanism.
 
 The monitor holds up to 25 filtered candidates for five minutes in memory and in the restricted local snapshot. It strips recognized links, handles and contact entities. Names and other sensitive information can remain. The snapshot can persist until the next successful publish. Filtered text stays out of the sample journal. The controller stores review IDs for deduplication. With reviews enabled, only selected facts and public market data go to Nous unless caption sharing is also enabled. With captions enabled, filtered candidate text also goes to Nous. Treat channel content and model output as untrusted. Only share material you have permission to process.
 
@@ -108,30 +108,31 @@ Use the controller from the owner's private chat. Type `/` to see available comm
 3. Verify the title and ID, then reply `yes` to that specific preview before it expires. Use `/cancel` to discard a pending change. A new change replaces any outstanding action.
 4. To stop tracking a channel, send `/removechannel C2` with its actual code and confirm. Use `/addchannel C2` and confirm to restore it while you are still a member.
 
-Freshly added sources use review-only mode. The same caption sharing, cooldown and risk checks apply. With `/settings sources all`, new sources are eligible for review automatically. With a custom list, include the new code using a command such as `/settings sources C1,C6`. This setting controls AI reviews only. Restoring a removed channel begins fresh validation. Previous approvals stay revoked.
+Confirming a new channel enables monitoring and automatic **paper** entries for independently verified future signals. Check the preview before you confirm. No history is loaded. A removed channel needs a new confirmation to restore it. A custom list under `/settings sources` applies to both signal interpretation and optional analysis reviews.
 
 Removal blocks future posts, manual review proposals and entries awaiting prices from that source. It also stops publisher exit instructions. Existing positions retain their configured price exits. Unprotected manual holdings still require a manual sale. Historical results remain in lifetime totals and do not change channel codes. Removing the last channel leaves the monitor idle until one is added.
 
 The listener stores the registry in its own SQLite database. The original JSON file seeds it on first run. Editing that file later does not override owner changes. A restricted local Unix socket handles channel discovery and single-use changes. Only the monitor uses the Telegram user session. Channel titles and peer IDs stay out of the statistical model prompt. Search results go only to the owner.
 
-## Automatic format validation
+## Channel consent and review
 
-When you confirm a channel addition, the monitor examines up to 200 recent posts locally and continues observing new posts. No start command is required. The first run also audits existing channels. History never enters the trade pipeline. This is template discovery over supported field types. It cannot read charts or infer the intent of arbitrary prose.
+Existing channels remain monitored after migration. Legacy layout IDs and scans no longer control admission. Channel consent never grants access to a real account. Global pause, source selection, caption consent, AI limits and risk checks still apply. Optional analysis suggestions continue to require separate confirmation.
 
-| Telegram command | Purpose |
+| Command | Action |
 |---|---|
-| `/validate C3` | Show historical and live counts, format IDs, eligibility and review state. |
-| `/examples C3 F1` | Inspect the anonymized layout and up to five parsed examples with original message numbers. Compare against Telegram. |
-| `/approve C3 F1` | Preview enabling future automatic paper entries for that exact format in that channel. |
-| `/disable C3 F1` | Disable one format. Omit the F code to disable all existing formats for C3. |
-| `/relearn C3` | Clear learned examples and approvals and repeat the history scan. |
+| `/validate` | Choose a channel. `/validate C1` opens its report directly. |
+| `/approve C1` | Preview enabling automatic paper entries for future verified signals. |
+| `/disable C1` | Withdraw pending entries and disable automation. Keep monitoring and price exits. |
+| `/backtest C1` | Request the historical study below. |
+| `/usage` | See the local signal request allowance and UTC reset. Provider credits are unavailable. |
+| `/settings signals 5` | Set the daily signal request limit from 0 to 50. Zero blocks automatic entries. |
 
-Reply **yes** to the specific change preview. Every format starts in shadow. Different header styles, field sequences or target counts can get separate F codes in the same channel. Approval covers future matching tickers and both explicit directions within the format. It never authorizes a live order. Existing price exits continue when a format is disabled.
+Confirm or Cancel buttons are bound to the exact private preview and the authenticated owner. A direct reply of yes also works. A standalone yes cannot authorize an order. A new change can replace a pending preview. Restarts clear outstanding previews. The former /examples command redirects to channel validation. Ordinary text gets local guidance. Use /ask explicitly to send a question and channel statistics to the free model. Usage questions are handled locally.
 
-**Approval requires** a completed scan, at least three distinct complete setups that passed the public instrument checks, at least one eligible live example, a PASS from free Hermes and the owner's confirmation. These are minimum review criteria, not a measured accuracy rate. A small sample can miss serious mistakes. Compare the ticker, side, entry range, stop and every target to the original post before enabling any format. New wording is skipped. Three consecutive unmatched ticket-like live posts suspend previously approved formats for that source. Use /relearn to start over.
+### Optional history study
 
-Python derives layouts only from supported labels, exact field boundaries and validated numbers. It never runs model-generated code. Hermes reviews a fictional example generated from the layout using an invented asset, reference and prices. The model can veto a format. A failed request leaves approval blocked. Free-form analysis proposals remain a separate feature with individual owner confirmation.
+Only an explicit backtest requests up to 200 recent posts for a channel. The worker uses local field recognition, current instrument eligibility and public spot prices. It checks at most the ten newest supported tickets. A simulated entry requires the next full one-minute candle to open inside the published entry range. The study checks the next 60 candles for the first target or protective stop. A candle touching both is ambiguous. Missing prices, recent posts and missed entries are reported separately.
 
-The journal stores message numbers, classification status, redacted field shapes for some misses and normalized details for recognized examples. It does not import historical captions into Hermes, the timing samples, or the trade ledger. Reports describe parser coverage only. A listed example passed the current public catalog checks. This does not establish its historical availability, account permissions or accuracy.
+The study uses no model tokens and cannot open positions or grant consent. It excludes spreads, fees, publisher exits, intraminute sequencing and changes in historical listing eligibility. Results describe this limited sample. They do not estimate the three strategies’ profitability.
 
 **Symbol safety.** Automatic paper entries require the exact Bybit USDT spot instrument, active status and public margin eligibility. The engine rechecks the pair, base and quote at entry. Unknown market, mismatched venue metadata, ambiguous characters, extra symbols, invalid exits and stale market data block entries. There is no nearest-name matching or substitution of a scaled token. The explicit manual names Bitcoin and Ethereum resolve to BTC and ETH. The /draft command also checks the requested asset, amount and ordered percentages against the owner's text. A typo that itself spells a real, different ticker or two projects sharing a ticker can still fool a ticker-only check. Never use these tests as authorization for real money.

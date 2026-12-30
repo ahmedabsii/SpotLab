@@ -20,7 +20,7 @@ The timing database uses Telegram's whole-second post timestamp and Oracle wall 
 
 ## Follow a post through the code
 
-The live listener now gates all automatic paper entries on [per-format approval](../control/README.md#automatic-format-validation). The original profiles below describe supported syntax only.
+The live listener now gates all automatic paper entries on [channel consent](../control/README.md#channel-consent-and-review). The original profiles below describe supported syntax only.
 
 1. channels.json maps **marked Telethon IDs** to the five stable profiles. Changing folder order cannot add a new channel. Telegram login still gives access to the whole account. Application filters restrict processing to the selected IDs.
 2. listener.py records the receive time before classifying text. Telethon delivers the current message body or caption without downloading the attached photo. Other chats are filtered out. The listener sends no chat messages and does not mark posts read.
