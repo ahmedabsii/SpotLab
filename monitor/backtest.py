@@ -7,6 +7,7 @@ import urllib.request
 from collections import Counter
 from decimal import Decimal as D
 
+import tickets
 from learning import WINDOW, missed
 from templates import recognize
 
@@ -84,6 +85,7 @@ class Study:
             trials = Counter()
             async for m in r.client.iter_messages(d.entity, limit=WINDOW):
                 found = recognize(m)
+                tickets.record(r.db, self.source, m, "history", found, r.pipe.feed)
                 if not found:
                     counts[missed(m)] += 1
                     continue
@@ -105,7 +107,7 @@ class Study:
                 return ", ".join(f"{key} {n}" for key, n in values.items()) or "none"
 
             self.result = (
-                f"C{code} · {sum(counts.values())} historical posts\n{show(counts)}\n"
+                f"C{code} · {sum(counts.values())} historical posts · /signals C{code}\n{show(counts)}\n"
                 f"Newest 10 supported tickets at most · {show(trials)}\n"
                 "Local parser and current listings only. Next minute open must be in range. TP1 vs stop over 60 minutes. Same candle is ambiguous. Excludes fees, slippage and publisher exits. No AI or orders."
             )

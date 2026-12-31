@@ -27,6 +27,7 @@ HELP = """SpotLab • paper trading
 /results  Closed trials after modeled costs
 /open  Open channel trades and manual holdings
 /channels  Tracked channels and stable codes
+/signals  List detected tickets, parsed prices and decisions
 /validate  Show C1 live verification results
 /approve  Enable automatic paper entries for C1
 /disable  Stop automatic paper entries for C1
@@ -426,7 +427,8 @@ def callback(token, query, owner, desk):
             )
         return
     if re.fullmatch(
-        r"(?:validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}", action
+        r"(?:signals|validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}",
+        action,
     ):
         desk.handle(
             owner,
@@ -437,7 +439,14 @@ def callback(token, query, owner, desk):
 
 
 def picker(token, owner, cmd, data):
-    if cmd not in ("/validate", "/approve", "/disable", "/backtest", "/removechannel"):
+    if cmd not in (
+        "/signals",
+        "/validate",
+        "/approve",
+        "/disable",
+        "/backtest",
+        "/removechannel",
+    ):
         return False
     options = [
         dict(

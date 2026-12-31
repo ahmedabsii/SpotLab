@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from instrument import unsafe
 from signals import ENTRY, NUM, STOP, explicit, parse
+from tickets import extract
 
 
 def eligible(m):
@@ -93,7 +94,12 @@ def generic(lines):
 
 def recognize(m):
     body = m.raw_text or ""
-    if not eligible(m) or not body or len(body) > 2000 or unsafe(body):
+    if not eligible(m) or not body or len(body) > 2000:
+        return None
+    reason, setup = extract(body)
+    if reason == "ticket":
+        return "numbered targets", setup
+    if unsafe(body):
         return None
     # Decorative icons are allowed only at field boundaries. Never join ticker fragments.
     body = re.sub(

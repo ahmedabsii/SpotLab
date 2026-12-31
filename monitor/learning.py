@@ -3,6 +3,7 @@
 import re
 import time
 
+import tickets
 from templates import eligible, recognize
 
 WINDOW = 200
@@ -39,6 +40,7 @@ class Learning:
     def __init__(self, pipe):
         self.db = pipe.db
         self.pipe = pipe
+        tickets.initialize(self.db)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS observations(source TEXT,mid INTEGER,origin TEXT,status TEXT,fid INTEGER,detail TEXT,PRIMARY KEY(source,mid))"
         )
@@ -77,6 +79,7 @@ class Learning:
 
     def observe(self, source, m, origin):
         if origin == "edit":
+            tickets.record(self.db, source, m, origin, None, self.pipe.feed)
             self.db.execute(
                 """INSERT INTO observations VALUES(?,?,'edit','edited',NULL,NULL)
              ON CONFLICT(source,mid) DO UPDATE SET status='edited'""",
@@ -86,6 +89,7 @@ class Learning:
         if origin != "live":
             raise ValueError()
         found = recognize(m)
+        tickets.record(self.db, source, m, origin, found, self.pipe.feed)
         status = self.pipe.feed.status(found[1].pair) if found else missed(m)
         if not self.db.execute(
             "INSERT OR IGNORE INTO observations VALUES(?,?,'live',?,NULL,NULL)",

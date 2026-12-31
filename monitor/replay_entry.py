@@ -44,7 +44,9 @@ def historical_open(pair, posted):
     return D(row["list"][0][1])
 
 
-async def exercise(body, posted, rows, completion, price=historical_open):
+async def exercise(
+    body, posted, rows, completion, price=historical_open, *, extra=False
+):
     if os.getenv("SPOTLAB_VIEW") or not __debug__:
         raise RuntimeError("Isolated process with assertions required")
     db = connect(":memory:")
@@ -55,13 +57,16 @@ async def exercise(body, posted, rows, completion, price=historical_open):
     pipe.feed.updated = time.monotonic()
     client = TelegramClient(MemorySession(), 1, "0" * 32)
     peer = PeerChannel(1234567890)
-    reg = Registry(db, pipe, client, {-1001234567890: PROFILES[2]})
+    reg = Registry(
+        db, pipe, client, {-1001234567890: "extra_8" if extra else PROFILES[2]}
+    )
+    code = "C" + str(db.execute("select code from tracked").fetchone()[0])
     register(client, db, pipe, reg)
 
     async def rpc(op, arg):
         return await reg.handle(dict(op=op, arg=arg, owner=1))
 
-    preview = await rpc("approve", "C3")
+    preview = await rpc("approve", code)
     assert "enabled" in (await rpc("apply", preview["ticket"]))["message"]
     await asyncio.sleep(1.05)
 
@@ -91,7 +96,7 @@ async def exercise(body, posted, rows, completion, price=historical_open):
     message = await deliver()
     s = recognize(message)[1]
     assert pipe.feed.status(s.pair) == "listed"
-    job = await rpc("signal", "c3")
+    job = await rpc("signal", code.lower())
     assert job["signal"] and not pipe.paper.active
 
     def quote(bid, ask):

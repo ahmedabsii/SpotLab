@@ -9,6 +9,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import tickets
 from audit import Audit
 from backtest import Study
 from summary import PROFILES, publish
@@ -81,6 +82,8 @@ class Registry:
             return self.pipe.jobs.confirm(arg)
         if op == "interpreted":
             return self.pipe.jobs.finish(**json.loads(arg))
+        if op == "signals":
+            return {"message": tickets.report(self.db, arg)}
         if op == "backtest":
             return {"message": self.study.start(self, arg)}
         if op == "notice":
