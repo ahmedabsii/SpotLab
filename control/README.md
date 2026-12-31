@@ -121,6 +121,7 @@ Existing channels remain monitored after migration. Legacy layout IDs and scans 
 | Command | Action |
 |---|---|
 | `/validate` | Choose a channel. `/validate C1` opens its report directly. |
+| `/signals C1` | Show ticket records and blocked reasons. Append a page number or use /signals to pick a channel. |
 | `/approve C1` | Preview enabling automatic paper entries for future verified signals. |
 | `/disable C1` | Withdraw pending entries and disable automation. Keep monitoring and price exits. |
 | `/backtest C1` | Request the historical study below. |

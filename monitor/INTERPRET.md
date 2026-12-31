@@ -69,3 +69,30 @@ The historical next-minute opening price exceeded the 1% entry tolerance. This p
 The test excludes live Telegram delivery, controller polling delays and the live order book at publication. Only a future eligible post in an approved channel can demonstrate that path. Check /validate, /checks and /open. The operator request used one free completion outside the daily automated counter.
 
 The offline suite runs [a synthetic rehearsal](test_replay_entry.py) without credentials or model access. For an explicitly authorized operator replay, stage code 3 in the monitor state directory as audit.single and restart the monitor. The ticket must be an active C3 history record that still passes local parsing. Within ten minutes the controller account can run the installed replay_entry.py with the monitor interpreter and the --single-free-check option once. The tool consumes the staged sample before inference. No automatic retry runs.
+
+## Measuring missed signals
+
+Open `/signals` in the private bot and choose a channel. Use `/signals C1 2` to change pages. Each row shows the original post number, its origin, market or exclusion status, and any model or admission outcome. Prices appear when the parser can reconstruct the ticket. A historical row cannot create a position. New posts are logged automatically. An optional `/backtest C1` can populate historical records. The journal contains extracted values and decisions, with no message text. A record marked listed passed the instrument check at inspection time. It still needs the other entry checks.
+
+For a coverage check, select a consecutive window before looking at parser results. Review text and captions for publications that present a new trade with direction, entry, targets and a stop, including contradictory attempts. Label result announcements, incomplete directional hints, news and commentary separately. A publisher's later edits and reposts may change the visible evidence. Count posts separately from unique trades. Do not infer a profitable trading history from parser results.
+
+### Retrospective 200-post check
+
+| Stage | Result |
+| --- | ---: |
+| Ticket-like posts identified by caption review | 58 |
+| Previous Python routing candidates before budget checks | 35 |
+| Previous independently verified layouts | 0 |
+| Revised ticket detections | 58 |
+| Structured with validated numeric fields | 50 |
+| Structured with supported ticker length | 48 |
+| Original eligible message type and supported structure | 29 |
+| Passed current public listing and margin checks | 10 |
+| Passed a next-minute price proxy | 7 |
+| Free model calls on this window | 1 |
+
+The two common layouts use a directional heading with numbered targets or a separate coin and direction with labeled targets. The old code rejected both. The update permits narrow field decorations and both orders of entry endpoints. Python still rejects invented values, missing stops and substituted assets. The list preserves two one-character symbols as unsupported. Among the remaining eight attempts, two had conflicting directions, three had inconsistent numbers and three used unsupported notation.
+
+After excluding edits, forwards and replies first, 35 ticket-like posts remained. Six had structural or ticker issues, 17 lacked a current matching listing and two lacked the required margin flag. Three of the ten remaining setups failed the price proxy. The proxy uses the next full minute open with a one-tick spread. It does not reconstruct the actual quote at receipt.
+
+The layouts were developed against the same window. The 58 matches are a regression result, not a blind estimate of future recall. The evaluation scored two hundred posts locally. It did not send the full set to a model. One selected eligible ticket passed free model verification and opened all three simulations in an isolated database. The test used synthetic exit quotes. The running ledger, daily request limit, occupied-position check and cooldown remain separate constraints. Use a later unseen window to estimate future coverage.
