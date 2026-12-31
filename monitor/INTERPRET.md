@@ -96,3 +96,13 @@ The two common layouts use a directional heading with numbered targets or a sepa
 After excluding edits, forwards and replies first, 35 ticket-like posts remained. Six had structural or ticker issues, 17 lacked a current matching listing and two lacked the required margin flag. Three of the ten remaining setups failed the price proxy. The proxy uses the next full minute open with a one-tick spread. It does not reconstruct the actual quote at receipt.
 
 The layouts were developed against the same window. The 58 matches are a regression result, not a blind estimate of future recall. The evaluation scored two hundred posts locally. It did not send the full set to a model. One selected eligible ticket passed free model verification and opened all three simulations in an isolated database. The test used synthetic exit quotes. The running ledger, daily request limit, occupied-position check and cooldown remain separate constraints. Use a later unseen window to estimate future coverage.
+
+## Ten-day paper replay (#36)
+
+An operator can place the numeric active source code in audit.window beside the audit marker before monitor startup. The service consumes it once and writes audit.sample in its protected state directory. Keep the service umask at 0077. The window covers the previous 864000 seconds, excluding the end. Review locally and label all posts before selecting five unique tickets by one-based index, newest first. Never commit the sample.
+
+Pipe the sample on stdin to the installed replay_window.py as the control service user with --five-free-checks followed by those five numbers. This explicitly requests up to five free calls outside normal daily scheduling. It checks consent, pause and source settings. Remove the temporary sample after recording results. No background sampling is enabled by this change.
+
+Of 28 posts, eight were entry calls, 13 target updates and seven other posts. Seven calls were structurally readable. Three unedited originals passed intake. Four edited snapshots and one forward were excluded. No non-entry passed. The forward also had unsupported target numbering.
+
+All three originals and the two newest edited snapshots passed as fresh simulated events. The five free calls took 6.136, 6.182, 6.329, 6.074 and 6.515 seconds. Event to paper entry took 6.140, 6.184, 6.331, 6.076 and 6.518 seconds. Each opened three variants in memory, blocked duplicates and followed simulated TP1 then stop exits. Separate ledgers, assumed listings and midpoint quotes isolate interpretation. This excludes delivery, service polling, liquidity and real portfolio constraints. Historical edits cannot establish what arrived originally. This small regression sample overlaps prior development data.
