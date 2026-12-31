@@ -8,6 +8,7 @@ from statistics import median
 
 from interpret import caption, verify
 from learning import missed
+from review import filtered
 from templates import recognize
 
 
@@ -36,7 +37,55 @@ class Audit:
             return {"status": verify(m, answer)}
         return {}
 
+    async def window(self, r, code, end):
+        """Local ten-day sample, without touching the live observation or order tables."""
+        (peer,) = r.db.execute(
+            "SELECT peer FROM tracked WHERE active=1 AND code=?", (code,)
+        ).fetchone()
+        async for d in r.client.iter_dialogs():
+            if d.id == peer:
+                break
+        else:
+            raise ValueError("channel unavailable")
+        start = end - 10 * 86400
+        posts = []
+        async for m in r.client.iter_messages(d.entity, limit=None):
+            stamp = int(m.date.timestamp())
+            if stamp < start:
+                break
+            if stamp >= end:
+                continue
+            if peer not in r.active:
+                raise ValueError("channel withdrawn")
+            text = filtered(m)
+            reason = missed(m)
+            if caption(m):
+                reason = "original"
+            posts.append(
+                dict(
+                    stamp=stamp,
+                    text=text,
+                    media=bool(m.media),
+                    gate=reason,
+                    album=bool(m.grouped_id),
+                    supported=bool(recognize(m)),
+                )
+            )
+        return dict(code=code, start=start, end=end, posts=posts)
+
     async def run(self, registry, path):
+        request = path.with_suffix(".window")
+        if request.exists():
+            try:
+                code = int(request.read_text())
+                request.unlink()
+                sample = await self.window(registry, code, int(time.time()))
+                with path.with_suffix(".sample").open("x") as f:
+                    json.dump(sample, f)
+                print("Ten day sample ready", len(sample["posts"]))
+            except Exception as exc:
+                print("Window unavailable", type(exc).__name__)
+            return
         flag = path.with_suffix(".single")
         if flag.exists():
             try:

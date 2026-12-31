@@ -45,7 +45,7 @@ def historical_open(pair, posted):
 
 
 async def exercise(
-    body, posted, rows, completion, price=historical_open, *, extra=False
+    body, posted, rows, completion, price=historical_open, *, extra=False, metrics=None
 ):
     if os.getenv("SPOTLAB_VIEW") or not __debug__:
         raise RuntimeError("Isolated process with assertions required")
@@ -134,6 +134,13 @@ async def exercise(
     book(px)
     payload = json.dumps(dict(key=job["key"], answer=answer))
     result = await rpc("interpreted", payload)
+    if metrics is not None:
+        metrics.update(
+            hermes_s=round(duration, 3),
+            elapsed_s=round(time.perf_counter() - start, 3),
+            verification=result.get("status"),
+            price=str(px),
+        )
     print(
         "Interpretation",
         result.get("status"),
@@ -155,6 +162,11 @@ async def exercise(
             and D(state["stop"]) == s.stop
             and D(state["qty"]) > 0
         )
+        assert state["side"] == s.side and list(map(D, state["targets"])) == list(
+            s.targets[: len(state["targets"])]
+        )
+        if metrics is not None:
+            metrics.setdefault("positions", {})[style] = state["qty"]
         print(
             style,
             "qty",
@@ -186,6 +198,8 @@ async def exercise(
         db.execute("select count(*) from trials where closed is not null").fetchone()[0]
         == 3
     )
+    if metrics is not None:
+        metrics.update(fills=fills, duplicate_blocked=True)
     db.close()
 
 
