@@ -59,3 +59,13 @@ The operator limited testing to three attempts. The first eligible short caption
 | Update | Analysis, no entry. The caption used “closed” in market commentary | 6.262 s |
 
 Both completed calls agreed on entry eligibility. One class label differed. The sample cannot estimate precision or recall, and identical local labels measure repeatability only. No model test was retried. The controller now serializes requests and waits for the worker to close the connection. This change was checked offline using a mock. Realtime verification outcomes are available with `/validate C1` for each channel over the last 24 hours. Those timings include queuing. A model timeout, dropped request or quota limit can cause a missed entry.
+
+## Single-ticket paper entry verification
+
+A subsequent operator test fetched one previously listed ticket from an active channel. It reconstructed a fresh Telethon event from its filtered caption in an isolated process. The process used an empty SQLite memory database, the normal listener callbacks, a temporary channel approval, public market metadata and a single request to the deployed free Hermes socket. It called the same signal claim and completion handlers directly. It never inserted history into the active paper ledger.
+
+The historical next-minute opening price exceeded the 1% entry tolerance. This proxy failed the price check. It does not establish the bid or ask when the signal was first received. A controlled quote at the published entry then exercised all three paper strategies. The model round trip took 7.53 seconds. There were three entries, three partial TP1 fills and three protective stops on the remaining quantities. Redelivering the model answer, original event and edited event produced no additional entries. All exit prices were synthetic.
+
+The test excludes live Telegram delivery, controller polling delays and the live order book at publication. Only a future eligible post in an approved channel can demonstrate that path. Check /validate, /checks and /open. The operator request used one free completion outside the daily automated counter.
+
+The offline suite runs [a synthetic rehearsal](test_replay_entry.py) without credentials or model access. For an explicitly authorized operator replay, stage code 3 in the monitor state directory as audit.single and restart the monitor. The ticket must be an active C3 history record that still passes local parsing. Within ten minutes the controller account can run the installed replay_entry.py with the monitor interpreter and the --single-free-check option once. The tool consumes the staged sample before inference. No automatic retry runs.
