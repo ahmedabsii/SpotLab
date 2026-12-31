@@ -65,14 +65,24 @@ Stopping the controller does not reset a previous pause. Resume before disabling
 
 Type `/` in the owner's private chat. On startup the controller registers the command list for that chat and verifies it through Telegram. The commands still work when a Telegram client has cached an older menu.
 
-### Try a purchase
+### Start with the buttons
+
+Send `/start` to open the paper menu. **New order** opens the same guide as `/order`. Choose Buy with stop, Hold without stop or Sell holding. Enter a ticker, then tap a preset or type the requested number. For a buy, enter the stop percentage and choose a target or Skip. A sale covers the whole selected holding. Use Back to revise an answer. Edit invalidates the preview and returns to the last question. Confirm applies only to the current preview.
+
+Each question expires after three minutes. The separate confirmation timer starts when the preview is prepared. Opening the guide preserves an active preview. Cancel that preview first to start over. The guide uses public Bybit spot quotes and no model calls. Channel simulations use Gate data separately.
+
+- **Positions** shows channel positions, manual cash, holdings and recent manual closes. **Results** includes realized performance. **Dashboard** compares channels only.
+- **Settings → Trading modes** groups channel targets, leverage caps and stop protection. **Preferences** shows editable values. Use Telegram Reply when prompted for a value.
+- **Channels** groups search, tracking and automation controls. **Ask Hermes** sends only an explicit reply to its question prompt with channel statistics. Use `/cancel` to exit.
+
+### Optional typed shortcuts
 
 1. Send `/draft Buy Bitcoin with 100 USDT, stop loss 2%, take profit 5%`. The question goes to free Hermes. The response must match a narrow order format and the amount and percentage values in the request. Check the asset and which percentage was assigned to each exit. A model can misunderstand the wording.
 2. Alternatively send `/order buy BTC with 100 USDT SL 2% TP 5%` or `/order convert 100 USDT to BTC SL 2% TP 5%`. These routes use Python and public quotes without an AI call.
 3. Check the paper label, side, asset, size, fee and exit prices. Use Telegram's Reply action on that exact preview and type `yes`. A standalone yes does nothing. Send `/cancel` or `no` to discard the pending action. A new order replaces the previous preview. Approval expires, is consumed once and cannot survive a controller restart.
 4. Check `/portfolio` for remaining manual cash, holdings and the last three manual closes. Use `/order sell BTC` to preview selling the entire manual BTC position, then confirm. The wallet and channel strategies have separate ledgers. /results reports each separately.
 
-Only `/order hold BTC with 100 USDT` explicitly requests a holding with no automatic stop or target. Review the warning and confirm it. Ordinary manual buys require a stop. Hermes cannot create a holding. The manual wallet starts with 1,000 virtual USDT, uses 1× spot, and allows five different assets, one position each. Direct asset-to-asset conversions, live account balances, withdrawals, borrowing and private Bybit API calls are unavailable. To rotate between assets, confirm a sale to USDT and then a separate purchase.
+Choosing Hold without stop or typing `/order hold BTC with 100 USDT` explicitly requests a holding with no automatic stop or target. Review the warning and confirm it. Ordinary manual buys require a stop. Hermes cannot create a holding. The manual wallet starts with 1,000 virtual USDT, uses 1× spot, and allows five different assets, one position each. Direct asset-to-asset conversions, live account balances, withdrawals, borrowing and private Bybit API calls are unavailable. To rotate between assets, confirm a sale to USDT and then a separate purchase.
 
 Python caches [instrument rules](https://bybit-exchange.github.io/docs/v5/market/instrument) for 15 minutes and refreshes them at confirmation. It uses the public [order book](https://bybit-exchange.github.io/docs/v5/market/orderbook) for an executable-side estimate, rejects stale quotes and checks best-level size. Buying with 100 USDT at an illustrative price of 100 sets a 2% stop at 98 and 5% target at 105. Quantity rounds down to fit the budget including the simulated 0.1% fee. Stops round up to the tick and targets round down. Size and percentages recalculate from the confirmation quote within the allowed drift. Confirming includes the automatic exits shown. The controller checks protected positions at the bid in a loop with a three-second delay between passes. Outages, thin markets and polling gaps can cause missed triggers or worse fills. Automatic exits assume the full remaining quantity can fill at the observed bid.
 
@@ -86,7 +96,7 @@ The controller estimates stop and target distances from the low and high of 20 c
 
 ### Customize from Telegram
 
-Send `/settings` to see current values and limits. Send a change and reply `yes` directly to its preview. A setting change replaces any pending order. Settings persist in the controller's manual.sqlite database. New installations start with reviews and caption sharing off. The following commands show how to customize them.
+Open Settings → Preferences to see current values and select a limit. Send a change and reply `yes` directly to its preview. A setting change replaces any pending order. Settings persist in the controller's manual.sqlite database. New installations start with reviews and caption sharing off. The following commands show how to customize them.
 
 | Example | Effect |
 |---|---|

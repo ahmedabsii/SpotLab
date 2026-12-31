@@ -218,16 +218,19 @@ def positions(db, owner):
 
 
 def portfolio(db, owner):
-    lines = [f"Manual paper wallet · {fmt(cash(db, owner))} USDT available"]
+    lines = [f"Manual paper wallet · {cash(db, owner):,.4f} USDT available"]
     for r in positions(db, owner):
         lines.append(
             f"{r['qty']} {r['base']} at {r['price']} · SL {r['stop']} · TP {r['target'] or 'off'}"
         )
-    for r in db.execute(
+    recent = db.execute(
         "SELECT base,reason,net FROM manual WHERE owner=? AND closed IS NOT NULL ORDER BY closed DESC LIMIT 3",
         (owner,),
-    ):
-        lines.append(f"{r['base']} {r['reason']} · {r['net']} USDT net")
+    ).fetchall()
+    if recent:
+        lines.append("Recently closed")
+    for r in recent:
+        lines.append(f"{r['base']} · {r['reason']} · {D(r['net']):+.4f} USDT net")
     return "\n".join(lines)
 
 
@@ -239,8 +242,12 @@ def plan(db, owner, params, market, refresh=False):
     if budget is None and not current:
         raise Reject("No manual position in this asset.")
     if budget is not None:
-        if current or len(rows) >= 5:
-            raise Reject("One position per asset, up to five manual positions.")
+        if current:
+            raise Reject(
+                f"You already hold {base}. See /portfolio or use /order to review a sale."
+            )
+        if len(rows) >= 5:
+            raise Reject("All five manual slots are full. See /portfolio.")
         if budget > cash(db, owner):
             raise Reject("Insufficient manual paper USDT.")
     tick, precision, lo, hi, min_value, max_value = market.rules(pair, refresh)
@@ -377,6 +384,8 @@ class Desk:
         initialize(db)
         self.market = market
         self.lock = threading.Lock()
+        self.guide = None
+        self.prompt = None
         self.generation = 0
         self.review_gate = None
         self.pending = None

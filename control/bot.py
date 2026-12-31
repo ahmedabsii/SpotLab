@@ -15,43 +15,63 @@ from pathlib import Path
 # The systemd service uses Python isolated mode. Import only from its admin-owned directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import channel_admin
+import guided
 import orders
 import preferences
 import reviews
 
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
-HELP = """SpotLab • paper trading
-/dashboard  Compare channels, missed entries, stop exits and net results
-/mode  Select a full exit at TP1, TP2 or TP3
-/leverage  Choose the maximum paper exposure, 3x or 10x
-/protection  Keep fixed stops or step them up at earlier targets
-/performance  Compare single-target strategies after modeled costs
-/settings  Review budget, channels, risk filters and confirmation settings
-/usage  Daily signal checks and remaining local allowance
-/status  Monitor health
-/results  Closed trials after modeled costs
-/open  Open channel trades and manual holdings
-/channels  Tracked channels and stable codes
-/signals  Browse signals by channel and tap a number for its history
-/signal  See one decision timeline with /signal C1 123
-/validate  Show C1 live verification results
-/approve  Enable automatic paper entries for C1
-/disable  Stop automatic paper entries for C1
-/backtest  Study up to 200 past posts for C1 without AI
-/findchannel  Search your joined broadcast channels by name
-/addchannel  Track a joined channel by username or ID
-/removechannel  Stop tracking a channel by its C code
-/checks  Entry decisions
-/pause  Block new paper entries
-/resume  Allow new paper entries
-/draft <request>  Preview a free Hermes spot draft
-/order  Manual paper order examples
-/portfolio  Manual paper wallet
-/cancel  Clear manual preview
-/ask <question>  Send your question and numbered paper stats to free Hermes via Nous
-/explain  Send aggregate closed results to free Hermes
-No real orders. Never send passwords or keys."""
+HELP = """SpotLab · Paper trading
+/order  New guided paper order
+/open  Positions and manual wallet
+/dashboard  Compare channels and missed trades
+/signals  Browse channel decisions
+/results  Closed trades and strategy results
+/channels  Manage tracked channels
+/settings  Trading rules and limits
+/ask  Ask Hermes
+/status  Monitor health and usage
+/pause  Pause new paper entries
+/resume  Resume new paper entries
+/cancel  Cancel a draft or preview"""
+
+HOME = [
+    [("New order", "order"), ("Positions", "open")],
+    [("Dashboard", "dashboard"), ("Signals", "signals"), ("Results", "results")],
+    [("Channels", "channels"), ("Settings", "settings")],
+    [("Ask Hermes", "ask"), ("Status", "status")],
+]
+PANELS = {
+    "/start": HOME,
+    "/help": HOME,
+    "/open": [[("New order", "order"), ("Results", "results")]],
+    "/results": [[("Channel dashboard", "dashboard"), ("Entry checks", "checks")]],
+    "/channels": [
+        [("Find", "findchannel"), ("Add", "addchannel"), ("Remove", "removechannel")],
+        [("Validate", "validate"), ("Backtest", "backtest")],
+        [("Enable", "approve"), ("Disable", "disable")],
+    ],
+    "/status": [[("Usage", "usage")]],
+    "/settings": [[("Trading modes", "mode"), ("Preferences", "limits")]],
+}
+LABELS = {
+    "signals": "Daily checks",
+    "reviews": "AI reviews",
+    "captions": "Share captions",
+    "budget": "Review USDT",
+    "sources": "Channels",
+    "cooldown": "Cooldown (min)",
+    "maxstop": "Max stop (%)",
+    "reward": "Reward/risk",
+    "ttl": "Preview (sec)",
+    "drift": "Price drift (%)",
+}
+PROMPTS = {
+    "ask": "Reply with your question. Your reply and channel statistics go to free Hermes via Nous. Never send secrets.",
+    "findchannel": "Reply with part of a joined channel name.",
+    "addchannel": "Reply with the channel @username or numeric ID.",
+}
 
 
 def allowed(msg, owner, now):
@@ -179,7 +199,7 @@ def respond(command, data):
     if command in ("/results", "/performance"):
         primary = data.get("primary", dict(net="0", wins=0, closed=0))
         return (
-            f"Selected modes · {primary['net']} USDT · {primary['wins']}/{primary['closed']} wins\nSingle-target comparisons · net USDT\n"
+            f"Channel paper results · Selected modes · {primary['net']} USDT · {primary['wins']}/{primary['closed']} wins\nSingle-target comparisons · net USDT\n"
             + "\n".join(
                 f"{k}  {p['net']} · {p['wins']}/{p['closed']} wins"
                 for k, p in data["paper"].items()
@@ -187,7 +207,11 @@ def respond(command, data):
         )
     if command == "/checks":
         return (
-            json.dumps(data["checks"], indent=2)
+            "Channel entry checks\n"
+            + "\n".join(
+                f"{key.replace('_', ' ').capitalize()} · {count}"
+                for key, count in data["checks"].items()
+            )
             if data["checks"]
             else "No public entry checks yet."
         )
@@ -195,7 +219,7 @@ def respond(command, data):
         return channel_admin.listing(command, data)
     if command == "/explain":
         if not any(v["closed"] for v in data["paper"].values()):
-            return "No completed simulations to explain yet. No AI request made."
+            return "No completed channel simulations yet. Manual trades are separate. See /results. No AI request made."
         try:
             return explain(data["paper"])
         except Exception:
@@ -217,7 +241,7 @@ def api(token, method, payload):
 
 
 def send(token, owner, text, keyboard=None):
-    if "Reply yes to this message within " in text:
+    if keyboard is None and "Reply yes to this message within " in text:
         keyboard = [
             [
                 dict(text="Confirm", callback_data="yes"),
@@ -284,10 +308,7 @@ def dispatch(token, cmd, data, worker, desk=None, request=None):
 
 def menu(token, owner):
     scope = {"type": "chat", "chat_id": owner}
-    commands = [
-        dict(command="start", description="Show private SpotLab commands"),
-        dict(command="help", description="Command guide"),
-    ]
+    commands = [dict(command="start", description="Main menu")]
     for line in HELP.splitlines():
         if line.startswith("/"):
             commands.append(
@@ -392,6 +413,8 @@ def account(db, owner, cmd, data):
         cmd,
     ):
         return usage(db, owner)
+    if cmd == "/explain" and not any(v["closed"] for v in data["paper"].values()):
+        return respond(cmd, data) + "\n" + orders.portfolio(db, owner)
     if cmd not in ("/open", "/results", "/status"):
         return None
     current = orders.positions(db, owner)
@@ -430,6 +453,38 @@ def callback(token, query, owner, desk):
     if not mid:
         return
     api(token, "answerCallbackQuery", dict(callback_query_id=query["id"]))
+    if action.startswith("step "):
+        with desk.lock:
+            if (
+                desk.guide
+                and not desk.guide.preview
+                and desk.pending
+                and time.monotonic() - desk.pending[2]
+                < int(preferences.load(desk.db, owner)["ttl"])
+            ):
+                send(
+                    token,
+                    owner,
+                    "A new preview arrived. Resolve it or /cancel before continuing.",
+                )
+            elif desk.guide and desk.guide.owner == owner:
+                desk.guide.input(
+                    desk,
+                    dict(text=action[5:], message_id=mid),
+                    lambda body, k=None: send(token, owner, body, k),
+                    PAUSE.exists,
+                    True,
+                )
+            else:
+                send(token, owner, "This order prompt is inactive. Use /order.")
+        return
+    if action.startswith("go "):
+        name = action[3:]
+        if name in {
+            val for rows in PANELS.values() for row in rows for _, val in row
+        } or (name.startswith("set_") and name[4:] in preferences.DEFAULTS):
+            return dict(text="/" + name, message_id=mid)
+        return
     if action in ("yes", "no"):
         with desk.lock:
             if not desk.pending or desk.pending[:2] != (owner, mid):
@@ -439,6 +494,8 @@ def callback(token, query, owner, desk):
                     "That preview is no longer active. Use the most recent preview.",
                 )
                 return
+            if desk.guide and desk.guide.mid == mid:
+                desk.guide = None
             msg = dict(
                 text=action, message_id=mid, reply_to_message=dict(message_id=mid)
             )
@@ -647,6 +704,116 @@ def picker(token, owner, cmd, data):
     return True
 
 
+def navigate(token, owner, desk, msg, data):
+    cmd = msg["text"].strip()
+    name = cmd[1:] if cmd.startswith("/") else ""
+
+    def emit(text, keyboard=None):
+        return send(token, owner, text, keyboard)
+
+    if cmd == "/order":
+        with desk.lock:
+            if desk.pending and time.monotonic() - desk.pending[2] < int(
+                preferences.load(desk.db, owner)["ttl"]
+            ):
+                emit(
+                    "A preview is waiting. Confirm it or /cancel before starting another order."
+                )
+                return None
+            desk.generation += 1
+            desk.pending = None
+            desk.prompt = None
+            desk.guide = guided.Order(owner)
+            desk.guide.start(desk, emit)
+        return None
+    if cmd.lower() == "no":
+        desk.guide = desk.prompt = None
+    if cmd.startswith("/"):
+        desk.prompt = None
+        if (
+            cmd.split()[0]
+            in ("/cancel", "/pause", "/order", "/draft", "/settings", "/limits")
+            or " " in cmd
+        ):
+            desk.guide = None
+    elif cmd.lower() not in ("yes", "no"):
+        if desk.prompt:
+            who, mid, until, field = desk.prompt
+            if (
+                who != owner
+                or time.monotonic() >= until
+                or (msg.get("reply_to_message") or {}).get("message_id") != mid
+            ):
+                emit(
+                    "Reply directly to the latest question or use /cancel. Nothing sent."
+                )
+                return None
+            desk.prompt = None
+            if field in preferences.DEFAULTS:
+                cmd = f"/settings {field} {cmd}"
+            else:
+                cmd = "/" + field + " " + cmd
+            return cmd
+        if desk.guide and not desk.guide.preview and desk.guide.owner == owner:
+            with desk.lock:
+                if desk.pending and time.monotonic() - desk.pending[2] < int(
+                    preferences.load(desk.db, owner)["ttl"]
+                ):
+                    emit("Resolve the current preview or /cancel before continuing.")
+                    return None
+                desk.guide.input(desk, msg, emit, PAUSE.exists)
+            return None
+    if name in PROMPTS or (
+        name.startswith("set_") and name[4:] in preferences.DEFAULTS
+    ):
+        desk.guide = None
+        name = name.removeprefix("set_")
+        if name in PROMPTS:
+            question = PROMPTS[name]
+        else:
+            current = preferences.load(desk.db, owner)[name]
+            hint = "on/off" if name in ("reviews", "captions") else "all or C1,C3"
+            if name in preferences.LIMITS:
+                lo, hi, unit = preferences.LIMITS[name]
+                hint = f"{lo}–{hi} {unit}"
+            question = (
+                f"{LABELS[name]} · currently {current}. Reply with a value ({hint})."
+            )
+        result = api(
+            token,
+            "sendMessage",
+            dict(
+                chat_id=owner,
+                text=question,
+                protect_content=True,
+                reply_markup=dict(force_reply=True),
+            ),
+        )
+        desk.prompt = (owner, result["message_id"], time.monotonic() + 180, name)
+        return None
+    if cmd == "/limits":
+        cfg = preferences.load(desk.db, owner)
+        options = [
+            (f"{LABELS[key]} · {value[:12]}", "set_" + key)
+            for key, value in cfg.items()
+        ]
+        emit(
+            "Select a setting to change.",
+            guided.keys([options[i : i + 2] for i in range(0, len(options), 2)]),
+        )
+        return None
+    if cmd in PANELS:
+        if cmd in ("/start", "/help"):
+            body = "SpotLab · Paper only\nChoose an action. Use /cancel to discard a draft."
+        elif cmd == "/settings":
+            body = "Paper settings · Channel modes apply to new channel trades. Manual orders use 1×."
+        else:
+            body = account(desk.db, owner, cmd, data) or respond(cmd, data)
+        emit(body, guided.keys(PANELS[cmd]))
+        return None
+    return cmd
+
+
 def main():
     token = (
         (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "spotlab-bot").read_text().strip()
@@ -692,9 +859,10 @@ def main():
                 data = json.loads(VIEW.read_text())
                 owner = data["owner"]
                 if "callback_query" in update:
-                    callback(token, update["callback_query"], owner, desk)
-                    continue
-                if not allowed(msg, owner, time.time()):
+                    msg = callback(token, update["callback_query"], owner, desk)
+                    if not msg:
+                        continue
+                elif not allowed(msg, owner, time.time()):
                     continue
                 cmd = msg.get("text", "").strip()
                 if not cmd:
@@ -707,6 +875,10 @@ def main():
                             " " + parts[1].split()[0] if len(parts) > 1 else ""
                         )
                     msg = dict(msg, text=cmd)
+                cmd = navigate(token, owner, desk, msg, data)
+                if not cmd:
+                    continue
+                msg = dict(msg, text=cmd)
                 if picker(token, owner, cmd, data):
                     continue
                 local = account(desk.db, owner, cmd, data)
@@ -721,7 +893,7 @@ def main():
                     send(
                         token,
                         owner,
-                        "Use /ask followed by a question for Hermes, /usage for local limits or /help for commands. No text sent to AI.",
+                        "Open /start to choose an action or /ask to talk to Hermes. Nothing sent to AI.",
                     )
                     continue
                 worker = dispatch(token, cmd, data, worker, desk, msg["message_id"])

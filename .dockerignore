@@ -24,3 +24,6 @@ control/**
 !control/preferences.py
 !control/channel_admin.py
 !control/test_channel_admin.py
+
+!control/guided.py
+!control/test_guided.py
