@@ -8,7 +8,7 @@ install -d -m755 /opt/spotlab-control
 install -m644 bot.py explain.py orders.py reviews.py preferences.py channel_admin.py /opt/spotlab-control/
 install -m700 setup.py /usr/local/sbin/spotlab-bot-setup
 install -m644 spotlab*.service spotlab*.socket ../monitor/spotlab-monitor.service /etc/systemd/system/
-install -m644 ../monitor/{journal,sizing,exits,tickets,backtest,interpret,audit,replay_entry,replay_window,summary,listener,pipeline,review,registry,templates,learning,instrument,market,paper,signals}.py /opt/spotlab-tg/monitor/
+install -m644 ../monitor/{dashboard,journal,sizing,exits,tickets,backtest,interpret,audit,replay_entry,replay_window,summary,listener,pipeline,review,registry,templates,learning,instrument,market,paper,signals}.py /opt/spotlab-tg/monitor/
 systemctl daemon-reload
 systemctl enable --now spotlab-explain.socket
 systemctl restart spotlab-monitor
