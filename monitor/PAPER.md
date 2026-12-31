@@ -1,32 +1,30 @@
-# Three-way Telegram paper comparison
+# Telegram paper trading
 
-The five-channel service runs on Oracle. No exchange account is linked. No orders, loans or chat messages are sent. All three strategies get the same accepted signal, quantity, entry and future public quotes. The practice CLI remains available in its separate sandbox. Both use the same sizing function.
+## Channel trading modes
 
-## Check the experiment
+Use the private bot. Tap an option, check the preview and confirm it or reply yes directly to the preview. Each change applies at the next paper entry. SQLite saves the settings across restarts. Positions retain the policy in effect at entry.
 
-On the VM run
+| Command | Choice | Default |
+|---|---|---|
+| `/mode` | Conservative closes 100% at TP1, Balanced at TP2, Aggressive at TP3 | TP1 |
+| `/protection` | Fixed stop or stepped protection | Fixed |
+| `/leverage` | Standard ceiling of 3× or higher-risk paper ceiling of 10× | 3× |
+| `/open` | Primary positions, effective leverage ceiling and actual exposure | |
+| `/performance` | Primary results and separate comparison totals | |
 
-    sudo -u spotlabtg /usr/bin/python3 -IB /opt/spotlab-tg/monitor/report.py
+With stepped protection, a TP3 trade moves its stop to entry after TP1, then to TP1 after TP2. TP2 trades only take the first step. TP1 exits immediately at its target. The same logic applies in reverse for shorts. A stop at entry can still lose money after fees or a price gap. A verified publisher exit, stop or 24-hour timeout can close a trade early.
 
-The service status comes first. Each channel shows classifications and public checks. A paper_opened check means a matched set of three entries was created. A zero count simply means there are no samples yet. The all-time table gives realized profit after costs, including partial exits. The per-channel comparison counts only sets where all three strategies have finished. Open quantities are shown separately. Realized balances exclude unrealized losses and gains, and recognize the entry fee proportionally on exit.
+If a verified signal lacks the selected target, the bot requests a one-trade exception at the highest available target when a preview slot is available. Without approval there is no trade. Telegram updates announcing targets never substitute for quotes.
+
+**Sizing.** First take the lower end of a leverage range and round down. Apply the smaller of that number and the owner ceiling. Missing leverage means a 1× ceiling. A short still depends on borrowed units. A 2.9× signal permits 2× under either setting. A 5–10× signal permits 3× under Standard and 5× under Higher risk. The target mode never changes the ceiling. Hermes cannot set it.
+
+The primary balance starts at 1,000 simulated USDT. Size is the smaller of the risk-based and ceiling-based quantities, rounded down to the market lot step. The risk calculation budgets 0.5% of realized equity for distance to the stop plus estimated costs. Even under the higher ceiling the current cost assumptions can keep exposure near or below 1×. The cap does not model actual borrowing rights, liquidation, funding or exchange leverage tiers. Manual orders remain separate.
+
+One primary trade may be open at a time. The other available targets run as independent comparisons using the same entry and quantity. Their results never fund the primary portfolio or keep its slot busy. A five-minute cooldown applies per pair. Compare counts as well as net results, since some signals lack later targets. The new Telegram totals omit older partial-exit experiments. Existing legacy positions still use their saved exit plans.
 
 ## Which posts can qualify?
 
 The deployed monitor requires [channel consent](../control/README.md#channel-consent-and-review) and independent verification for every paper ticket. Memory-only regression fixtures may exercise the original parser paths. The persistent paper journal cannot enable fixture mode.
-
-## Controlled experiment
-
-Each portfolio starts with 1,000 virtual USDT. A matched group uses the smallest realized balance for common sizing. The planned risk is 0.5% including a fee and interest allowance. The notional ceiling is 3× and falls with a lower parsed leverage request. An entry buys at ask or sells at bid. The 1% range buffer, 300-second signal age limit, 4-second quote freshness limit, ordered exits, public UTA eligibility, base precision, minimum notional and maximum market quantity are checked. A cold pair can wait five seconds for a book. No lingering entry orders are created.
-
-| Strategy | TP1 | TP2 | TP3 | TP4 | TP5 onward |
-|---|---:|---:|---:|---:|---|
-| Conservative | 60% | 30% | 10% | — | — |
-| Balanced | 40% | 30% | 20% | 10% | — |
-| Aggressive | 20% | 20% | 20% | 15% | Split 25% equally |
-
-Weights refer to the original position. If a signal has fewer targets, the last available target takes the remainder. With four targets the aggressive split becomes 20/20/20/40. With a single target all strategies exit 100% there, so it provides no evidence about the relative quality of the splits.
-
-The original stop stays fixed after TP1 to isolate the effect of allocations. There is one active matched group at a time. Other qualifying signals during that period are logged as paper_busy and skipped across all three strategies. A five-minute per-pair cooldown prevents quick repeat entries. Each trade has a 24-hour simulation timeout. Edits, comments and subsequent trade-management instructions cannot modify an open experiment. Revisit these research choices before changing the strategy.
 
 ## How to verify the math
 
@@ -36,11 +34,11 @@ On Oracle run this offline exercise in an in-memory database.
     /opt/spotlab-tg/venv/bin/python -B demo.py
     /opt/spotlab-tg/venv/bin/python -B -m unittest -q
 
-A fictional long enters at 100 with a stop at 95. Targets are 105, 110, 115 and 120. The price hits 105, then 110, then 95. Conservative realizes +4.8618, balanced +3.0271 and aggressive −0.1837 virtual USDT after modeled costs. These results illustrate the arithmetic of one reversal. They are excluded from the service database.
+A fictional long enters at 100 with a stop at 95. Targets are 105, 110, 115 and 120. The price hits 105, then 110, then 95. Conservative realizes +4.4031, balanced +8.9899 and aggressive −4.7704 virtual USDT after modeled costs. These results illustrate the arithmetic of one reversal. They are excluded from the service database.
 
 ## Assumptions and recovery
 
-The service consumes fresh bid/ask snapshots, closing longs against bid and shorts against ask. A gap over several targets fills each at its target. Stops and timeouts use the next observed executable side and can lose more than the planned risk. Fixed assumptions are 0.1% per side and 0.01% per started borrowing hour on simulated principal. The model does not simulate liquidation, order-book depth, partial exchange fills, actual loan availability or minimum sizes on partial exits. It assumes fractional target allocations. Neither real account permissions nor profitability are established.
+The service consumes fresh bid/ask snapshots, closing longs against bid and shorts against ask. A gap over several targets fills each simulation at its selected target. Stops and timeouts use the next observed executable side and can lose more than the planned risk. Fixed assumptions are 0.1% per side and 0.01% per started borrowing hour on simulated principal. The model does not simulate liquidation, order-book depth, partial exchange fills, actual loan availability. Neither real account permissions nor profitability are established.
 
 The trials and fills tables in /var/lib/spotlab-monitor/samples.sqlite persist across restarts. They retain structured trade data until the experiment is archived. Each batch commits atomically. Active pairs are resubscribed on restart. Any price crossing during a disconnected interval can be missed. No fresh price means no fill. An unavailable or suspended instrument can leave a simulation waiting. Check the status and service logs. The monitor guide covers service start and stop commands.
 
