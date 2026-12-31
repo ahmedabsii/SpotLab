@@ -221,3 +221,39 @@ class ChatFlow(unittest.TestCase):
             )
             bot.send("t", 9, "No pending preview.")
             self.assertNotIn("reply_markup", api.call_args.args[2])
+
+
+class SignalHistory(unittest.TestCase):
+    def test_page_actions(self):
+        with (
+            patch.object(bot, "api") as api,
+            patch.object(
+                channel_admin,
+                "request",
+                return_value={
+                    "message": "two",
+                    "code": 8,
+                    "page": 2,
+                    "pages": 3,
+                    "ids": [42],
+                },
+            ) as rpc,
+        ):
+            event = {
+                "id": "id",
+                "from": {"id": 6},
+                "message": {"message_id": 5, "chat": {"id": 6, "type": "private"}},
+                "data": "signals C8 2",
+            }
+            bot.callback("token", event, 7, None)
+            rpc.assert_not_called()
+            bot.callback("token", event, 6, None)
+            rpc.assert_called_once_with(6, "signals", "C8 2")
+            self.assertEqual(api.call_args.args[1], "editMessageText")
+            keys = api.call_args.args[2]["reply_markup"]["inline_keyboard"]
+            self.assertEqual(
+                [x["callback_data"] for row in keys for x in row],
+                ["trace C8 42", "signals C8 1", "signals C8 3", "channels_for_signals"],
+            )
+            bot.callback("token", event | {"data": "trace C8 42"}, 6, None)
+            rpc.assert_called_with(6, "signal_info", "C8 42")

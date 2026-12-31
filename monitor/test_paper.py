@@ -211,7 +211,7 @@ class PaperTests(unittest.TestCase):
 
     def test_bad_books(self):
         book(self.p, "108", "109")
-        self.assertEqual(self.send()[2], "outside_range")
+        self.assertEqual(self.send()[2], "crossed_exit")
         self.assertEqual(self.count("trials"), 0)
 
     def test_report_by_channel(self):

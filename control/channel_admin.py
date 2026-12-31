@@ -78,6 +78,8 @@ def notices(view, send):
                 job = request(owner, "notice", "")
                 if "notice" in job:
                     send(owner, job["notice"])
+                    if job.get("id"):
+                        request(owner, "ack_notice", str(job["id"]))
         except Exception as exc:
             print("Backtest notification unavailable", type(exc).__name__, flush=True)
-        time.sleep(15)
+        time.sleep(4)

@@ -8,6 +8,8 @@ import time
 from dataclasses import replace
 from decimal import Decimal
 
+import journal
+import tickets
 from instrument import unsafe
 from paper import policy
 from review import filtered
@@ -125,6 +127,13 @@ class Jobs:
                 source == src and (mid is None or m.id == mid)
             ):
                 self.reviews.pop(key)
+                journal.event(
+                    self.pipe.db,
+                    src,
+                    m.id,
+                    "Owner review",
+                    "Expired or withdrawn · no entry",
+                )
         for key, (src, m, start, _) in list(self.pending.items()):
             if time.time() - start > 90 or (
                 src == source and (mid is None or mid == m.id)
@@ -138,6 +147,14 @@ class Jobs:
                 )
 
     def log(self, source, m, start, status):
+        journal.event(
+            self.pipe.db,
+            source,
+            m.id,
+            "Verification",
+            status,
+            status not in ("verified", "review", "withdrawn"),
+        )
         self.pipe.db.execute(
             "INSERT OR REPLACE INTO interpretations VALUES(?,?,?,?,?)",
             (source, m.id, start, status, round(1000 * (time.time() - start))),
@@ -155,6 +172,11 @@ class Jobs:
         ):
             self.log(source, m, start, "skipped")
             return False
+        self.pipe.db.execute(
+            "INSERT OR IGNORE INTO signal_log VALUES(?,?,'live','interpretation requested',NULL)",
+            (source, m.id),
+        )
+        journal.event(self.pipe.db, source, m.id, "Hermes", "Queued")
         self.pending[secrets.token_hex(16)] = (source, m, start, False)
         return True
 
@@ -185,6 +207,15 @@ class Jobs:
         )
         return True
 
+    def blocked(self, reason):
+        if reason not in ("daily_limit", "reviews_off", "captions_off", "paused"):
+            return {}
+        for key, (src, m, start, sent) in list(self.pending.items()):
+            if not sent:
+                self.pending.pop(key)
+                self.log(src, m, start, reason)
+        return {}
+
     def claim(self, sources):
         self.expire()
         for key, (src, m, start, sent) in list(self.pending.items()):
@@ -194,7 +225,9 @@ class Jobs:
                 "SELECT code FROM tracked WHERE source=? AND active=1 AND since<=?",
                 (src, m.date.timestamp()),
             ).fetchone()
-            if row and (sources == "all" or "c" + str(row[0]) in sources.split(",")):
+            if row and sources != "all" and "c" + str(row[0]) not in sources.split(","):
+                continue
+            if row:
                 fresh = fresh_forward(m, time.time())
                 if not fresh or not self.reserve(m):
                     self.pending.pop(key)
@@ -205,6 +238,9 @@ class Jobs:
                         "stale_forward" if not fresh else "duplicate_origin",
                     )
                     continue
+                journal.event(
+                    self.pipe.db, src, m.id, "Hermes", "Claimed by controller"
+                )
                 self.pending[key] = (src, m, start, True)
                 return dict(key=key, signal=caption(m))
         return {}
@@ -215,6 +251,11 @@ class Jobs:
             return {}
         src, m, start, _ = self.pending.pop(key)
         status = verify(m, answer)
+        kind = "invalid or unavailable"
+        if status != "invalid":
+            kind = json.loads(answer)["kind"]
+        journal.event(self.pipe.db, src, m.id, "Hermes", kind)
+
         cfg = policy(self.pipe.db)
         selected = int(cfg["mode"][-1])
         known = recognize(m) if status == "verified" else None
@@ -235,12 +276,24 @@ class Jobs:
                 note += f"TP{selected} missing. Use TP{target} for this trade only? "
                 s = replace(s, target_override=target)
             ceiling = min(s.leverage, int(cfg["leverage"][:-1]))
+            self.pipe.db.execute(
+                "UPDATE signal_log SET detail=COALESCE(detail,?) WHERE source=? AND mid=?",
+                (tickets.description(s), src, m.id),
+            )
             if self.pipe.feed.status(s.pair) != "listed":
+                self.pipe.save(src, m.id, s, "instrument_blocked", None)
                 return {"status": "instrument_blocked"}
             code = self.pipe.db.execute(
                 "SELECT code FROM tracked WHERE source=?", (src,)
             ).fetchone()[0]
             token = secrets.token_hex(16)
+            journal.event(
+                self.pipe.db,
+                src,
+                m.id,
+                "Owner review",
+                note + f"TP{target} · confirmation required",
+            )
             self.reviews[token] = (src, m, start, s)
             self.pipe.feed.want(s.pair)
             return dict(
@@ -273,6 +326,7 @@ class Jobs:
                 and (found[1] if found else flexible(m))
                 == replace(s, target_override=0)
             ):
+                journal.event(self.pipe.db, src, m.id, "Owner review", "Confirmed")
                 label, _, status = self.pipe.advance(
                     src, m, s, time.time(), "candidate"
                 )

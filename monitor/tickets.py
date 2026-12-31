@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal as D
 
+import journal
 from signals import LEV_RANGE, NUM, Setup, signal_limit
 
 
@@ -100,6 +101,7 @@ def description(s):
 
 
 def initialize(db):
+    journal.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS signal_log(
        source TEXT, mid INTEGER, origin TEXT, verdict TEXT, detail TEXT,
        PRIMARY KEY(source,mid))""")
@@ -107,16 +109,19 @@ def initialize(db):
 
 def record(db, source, m, origin, found, feed):
     """Read-only evidence for the owner. This table never grants admission."""
+    if (
+        origin == "edit"
+        and db.execute(
+            "SELECT 1 FROM signal_log WHERE source=? AND mid=?", (source, m.id)
+        ).fetchone()
+    ):
+        journal.event(db, source, m.id, "Telegram", "Post edited · no repeat entry")
+        return
     reason, s = extract(m.raw_text or "")
     if found:
         s = found[1]
         reason = "ticket"
     if not reason:
-        if origin == "edit":
-            db.execute(
-                "UPDATE signal_log SET verdict='edited' WHERE source=? AND mid=?",
-                (source, m.id),
-            )
         return
     if reason == "ticket":
         reason = feed.status(s.pair)
@@ -128,18 +133,20 @@ def record(db, source, m, origin, found, feed):
         reason = "reply · " + reason
     elif not found and reason == "listed":
         reason = "format blocked"
-    if origin == "edit":
-        db.execute(
-            "UPDATE signal_log SET verdict='edited' WHERE source=? AND mid=?",
-            (source, m.id),
-        )
-    db.execute(
+    inserted = db.execute(
         "INSERT OR IGNORE INTO signal_log VALUES(?,?,?,?,?)",
         (source, m.id, origin, reason, description(s) if s else None),
     )
+    if inserted.rowcount:
+        journal.event(db, source, m.id, "Gate catalog", reason)
 
 
-def report(db, arg):
+def page(db, arg):
+    meta = {}
+    return dict(message=report(db, arg, meta), **meta)
+
+
+def report(db, arg, meta=None):
     match = re.fullmatch(r"C([1-9][0-9]{0,8})(?: +([1-9][0-9]{0,5}))?", arg, re.I)
     if not match:
         return "Use /signals C1 or /signals C1 2."
@@ -160,20 +167,69 @@ def report(db, arg):
         f"C{code} · {total} ticket-like posts · {structured} structured · {forwarded} forwarded · page {page}/{(total + 4) // 5}",
         "Historical rows cannot open trades. Listed means catalog eligibility only.",
     ]
-    for mid, origin, verdict, detail, ai, decision in db.execute(
-        """SELECT l.mid,l.origin,l.verdict,l.detail,i.status,c.status
+    ids = []
+    for mid, origin, verdict, detail, ai, decision, venue in db.execute(
+        """SELECT l.mid,l.origin,l.verdict,l.detail,i.status,c.status,
+          CASE WHEN EXISTS(SELECT 1 FROM signal_events e WHERE e.source=l.source AND e.mid=l.mid AND e.stage IN ('Gate catalog','Gate spot','Hermes')) THEN 'Gate' ELSE 'Bybit' END
           FROM signal_log l LEFT JOIN interpretations i USING(source,mid)
           LEFT JOIN checks c ON c.source=l.source AND c.message=l.mid
           WHERE l.source=? ORDER BY l.mid DESC LIMIT 5 OFFSET ?""",
         (source, (page - 1) * 5),
     ):
+        ids.append(mid)
         lines.append(
-            " · ".join(str(a) for a in (f"#{mid}", origin, verdict, ai, decision) if a)
+            " · ".join(
+                str(a) for a in (f"#{mid}", venue, origin, verdict, ai, decision) if a
+            )
         )
         if detail:
             lines.append(detail)
     if len(lines) == 2:
         return f"Choose a page from 1 to {(total + 4) // 5}."
-    if page * 5 < total:
-        lines.append(f"More · /signals C{code} {page + 1}")
+    if meta is not None:
+        meta.update(code=code, page=page, pages=(total + 4) // 5, ids=ids)
     return "\n".join(lines)
+
+
+def trace(db, arg):
+    match = re.fullmatch(r"C([1-9][0-9]{0,8}) +#?([1-9][0-9]{0,10})", arg, re.I)
+    if not match:
+        return "Use /signal C1 123."
+    code, mid = map(int, match.groups())
+    row = db.execute(
+        """SELECT t.source,l.origin,l.verdict,l.detail,i.status,i.ms,c.status,c.age_ms,
+        datetime(s.stamp,'unixepoch'),round(s.received-s.stamp,1)
+        FROM tracked t LEFT JOIN signal_log l ON l.source=t.source AND l.mid=?
+        LEFT JOIN interpretations i ON i.source=t.source AND i.mid=?
+        LEFT JOIN checks c ON c.source=t.source AND c.message=?
+        LEFT JOIN samples s ON s.source=t.source AND s.message=? AND s.kind='post'
+        WHERE t.active=1 AND t.code=?""",
+        (mid, mid, mid, mid, code),
+    ).fetchone()
+    if not row or not any(row[1:]):
+        return "No signal record found."
+    source, origin, verdict, setup, ai, ms, status, age, stamp, lag = row
+    lines = [f"C{code} · #{mid} · {origin or 'live'}", setup or "No complete setup"]
+    if stamp:
+        lines.append(f"{stamp} UTC · received after ~{lag}s")
+    if verdict:
+        lines.append("Recorded · " + verdict)
+    if ai:
+        lines.append(f"Interpretation · {ai} after {ms / 1000:.2f}s including queue")
+    elif origin == "history":
+        lines.append("Historical only · no live entry")
+    elif status in ("unlisted", "inactive", "monitor_only", "no_uta_margin"):
+        lines.append("Hermes skipped before interpretation")
+    else:
+        lines.append("No completed interpretation recorded")
+    if status:
+        lines.append(
+            f"Entry · {status}"
+            + (f" · quote age {age:.0f} ms" if age is not None else "")
+        )
+    events = journal.timeline(db, source, mid)
+    if events:
+        lines += ["Timeline · UTC", *events]
+    elif origin:
+        lines.append("Legacy Bybit record · exact quote was not saved")
+    return "\n".join(lines)[:3900]

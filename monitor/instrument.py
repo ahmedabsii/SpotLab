@@ -28,5 +28,9 @@ def exact(pair, row):
         and row.get("quoteCoin") == "USDT"
         and row.get("baseCoin") == pair[:-4]
         and row.get("status") == "Trading"
-        and row.get("marginTrading") in ("utaOnly", "both")
+        and (
+            row.get("id") == pair[:-4] + "_USDT"
+            if row.get("venue") == "Gate"
+            else row.get("marginTrading") in ("utaOnly", "both")
+        )
     )

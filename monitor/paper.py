@@ -4,6 +4,7 @@ import json
 from decimal import Decimal as D
 from pathlib import Path
 
+import journal
 from exits import protected
 from instrument import exact
 from sizing import size
@@ -123,6 +124,7 @@ def advance(p, bid, ask, now):
 class Paper:
     def __init__(self, db):
         self.db = db
+        journal.initialize(db)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS paper_policy(
             id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT CHECK(mode IN ('tp1','tp2','tp3')),
@@ -189,7 +191,7 @@ class Paper:
         entry = book[1] if long else book[0]
         try:
             lot = row["lotSizeFilter"]
-            qty, _ = size(
+            qty, required_debt = size(
                 equity,
                 entry,
                 s.stop,
@@ -202,7 +204,18 @@ class Paper:
                 D(lot["basePrecision"]),
                 paper_cap=int(cfg["leverage"][:-1]),
             )
-            if qty * entry < D(lot["minOrderAmt"]) or qty > D(lot["maxMarketOrderQty"]):
+            if (
+                row.get("venue") == "Gate"
+                and required_debt > 0
+                and not row.get("borrowQuote" if long else "borrowBase")
+            ):
+                return "borrowing_unavailable"
+            if (
+                qty < D(lot.get("minOrderQty", "0"))
+                or qty * entry > D(lot.get("maxOrderAmt", "Infinity"))
+                or qty * entry < D(lot["minOrderAmt"])
+                or qty > D(lot["maxMarketOrderQty"])
+            ):
                 return "size_out_of_bounds"
         except (ArithmeticError, ValueError, KeyError):
             return "size_unavailable"
@@ -222,6 +235,7 @@ class Paper:
                     ceiling,
                     equity,
                 )
+                payload["venue"] = row.get("venue", "fixture")
                 self.db.execute(
                     "INSERT INTO trials VALUES(?,?,?,?,?,NULL,?,?)",
                     (source, mid, name, s.pair, now, "0", json.dumps(payload)),
@@ -258,6 +272,24 @@ class Paper:
         try:
             for key, p, trades in changes:
                 closed = now if D(p["left"]) == 0 else None
+                if p.get("primary") and p.get("venue") == "Gate":
+                    if closed:
+                        journal.event(
+                            self.db,
+                            key[0],
+                            key[1],
+                            "Paper closed",
+                            f"{trades[-1][0]} at {trades[-1][1]} · net {D(p['pnl']):.4f} USDT",
+                            True,
+                        )
+                    else:
+                        journal.event(
+                            self.db,
+                            key[0],
+                            key[1],
+                            "Protection",
+                            f"Stop moved to {p['stop']}",
+                        )
                 self.db.executemany(
                     "INSERT INTO fills VALUES(?,?,?,?,?,?,?,?,?,?)",
                     [(*key, now, *fill) for fill in trades],

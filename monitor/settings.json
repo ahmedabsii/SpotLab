@@ -2,7 +2,7 @@
   "channels": ["practice"],
   "pairs": ["BTCUSDT", "ETHUSDT"],
   "starting_equity": "1000",
-  "entry_tolerance_pct": "1",
+  "entry_tolerance_pct": "2",
   "risk_fraction": "0.005",
   "max_leverage": "3",
   "fee_per_side": "0.001",

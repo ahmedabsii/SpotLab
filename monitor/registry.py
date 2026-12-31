@@ -9,6 +9,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import journal
 import tickets
 from audit import Audit
 from backtest import Study
@@ -98,20 +99,27 @@ class Registry:
             }
         if op == "audit":
             return self.audit.take(**json.loads(arg))
+        if op == "signal_blocked":
+            return self.pipe.jobs.blocked(arg)
         if op == "signal":
             return self.pipe.jobs.claim(arg)
         if op == "confirm_signal":
             return self.pipe.jobs.confirm(arg)
         if op == "interpreted":
             return self.pipe.jobs.finish(**json.loads(arg))
+        if op == "signal_info":
+            return {"message": tickets.trace(self.db, arg)}
+        if op == "ack_notice" and arg.isdecimal():
+            self.db.execute("UPDATE signal_events SET notify=0 WHERE id=?", (int(arg),))
+            return {}
         if op == "signals":
-            return {"message": tickets.report(self.db, arg)}
+            return tickets.page(self.db, arg)
         if op == "backtest":
             return {"message": self.study.start(self, arg)}
         if op == "notice":
             result = self.study.result
             self.study.result = None
-            return {"notice": result} if result else {}
+            return {"notice": result} if result else journal.notice(self.db)
         if op in ("validate", "approve", "disable"):
             message, confirm = self.pipe.learning.command(op, arg)
             if not confirm:
@@ -134,6 +142,8 @@ class Registry:
                     tuple(cfg.values()),
                 )
                 self.pipe.jobs.reviews.clear()
+                for key in list(self.pipe.waiting):
+                    self.pipe.stop_wait(key, "settings_changed")
                 publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))
                 return {
                     "message": "Saved for new channel paper trades · " + describe(cfg)
@@ -241,11 +251,7 @@ class Registry:
         if not enable:
             for key in list(self.pipe.waiting):
                 if key[0] == source:
-                    self.pipe.waiting.pop(key)
-                    self.db.execute(
-                        "UPDATE checks SET status='channel_removed' WHERE source=? AND message=?",
-                        key,
-                    )
+                    self.pipe.stop_wait(key, "channel_removed")
             self.pipe.leads = {
                 key: v for key, v in self.pipe.leads.items() if key[0] != source
             }

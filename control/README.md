@@ -18,6 +18,8 @@ The monitor and its channel profiles work independently of the control bot. The 
 | Command | Effect |
 |---|---|
 | /status | Shows market health and whether paper entries are enabled. |
+| /signals | Browse channel records with Previous and Next. Tap a post number for its timeline. |
+| /signal C1 123 | Inspect [Hermes classification, checks and entry outcome](../monitor/ENTRY.md). |
 | /channels | Shows tracked channels and permanent C codes. |
 | /checks | Shows aggregate reasons for entry decisions. |
 | /open | Lists channel positions and the manual wallet, including unprotected holdings. |

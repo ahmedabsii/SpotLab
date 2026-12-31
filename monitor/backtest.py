@@ -1,14 +1,13 @@
 """On-demand first-target study. No writes to observations or simulation tables."""
 
 import asyncio
-import json
 import time
-import urllib.request
 from collections import Counter
 from decimal import Decimal as D
 
 import tickets
 from learning import WINDOW, missed
+from market import bars
 from templates import recognize
 
 
@@ -36,17 +35,7 @@ def outcome(s, start, rows):
 
 
 def candles(s, start):
-    url = f"https://api.bybit.com/v5/market/kline?category=spot&symbol={s.pair}&interval=1&start={start}&end={start + 3599999}&limit=60"
-    with urllib.request.urlopen(url, timeout=6) as r:
-        data = json.load(r)
-    result = data["result"]
-    if (
-        data["retCode"] != 0
-        or result["category"] != "spot"
-        or result["symbol"] != s.pair
-    ):
-        raise ValueError()
-    return outcome(s, start, result["list"])
+    return outcome(s, start, bars(s.pair, start, 60))
 
 
 class Study:
@@ -109,7 +98,7 @@ class Study:
             self.result = (
                 f"C{code} · {sum(counts.values())} historical posts · /signals C{code}\n{show(counts)}\n"
                 f"Newest 10 supported tickets at most · {show(trials)}\n"
-                "Local parser and current listings only. Next minute open must be in range. TP1 vs stop over 60 minutes. Same candle is ambiguous. Excludes fees, slippage and publisher exits. No AI or orders."
+                "Gate · local parser and current listings only. Next minute open must be in range. TP1 vs stop over 60 minutes. Same candle is ambiguous. Excludes fees, slippage and publisher exits. No AI or orders."
             )
         except Exception:
             self.result = f"C{code} · Could not read history. Check channel access."

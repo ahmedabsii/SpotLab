@@ -57,11 +57,7 @@ class Learning:
         self.pipe.jobs.expire(source)
         for key in list(self.pipe.waiting):
             if key[0] == source:
-                self.pipe.waiting.pop(key)
-                self.db.execute(
-                    "UPDATE checks SET status='channel_disabled' WHERE source=? AND message=?",
-                    key,
-                )
+                self.pipe.stop_wait(key, "channel_disabled")
 
     def authorized(self, source, mid, stamp):
         if not self.db.execute(
