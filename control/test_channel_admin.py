@@ -257,3 +257,32 @@ class SignalHistory(unittest.TestCase):
             )
             bot.callback("token", event | {"data": "trace C8 42"}, 6, None)
             rpc.assert_called_with(6, "signal_info", "C8 42")
+
+
+class ChannelDashboard(unittest.TestCase):
+    def test_owner_dashboard(self):
+        panel = {
+            "message": "Stats",
+            "keyboard": [[dict(text="Stops", callback_data="dash 7 1 stops 1")]],
+        }
+        with (
+            patch.object(bot, "api") as api,
+            patch.object(channel_admin, "request", return_value=panel) as rpc,
+        ):
+            self.assertTrue(bot.picker("t", 5, "/dashboard", {}))
+            rpc.assert_called_with(5, "dashboard", "30 0 summary 1")
+            self.assertEqual(api.call_args.args[1], "sendMessage")
+            bot.picker("t", 5, "/dashboard c8", {})
+            rpc.assert_called_with(5, "dashboard", "30 8 summary 1")
+            query = dict(
+                id="a",
+                data="dash 7 1 stops 1",
+                message=dict(message_id=10, chat=dict(id=5, type="private")),
+            )
+            query["from"] = {"id": 5}
+            rpc.reset_mock()
+            bot.callback("t", query, 4, None)
+            rpc.assert_not_called()
+            bot.callback("t", query, 5, None)
+            rpc.assert_called_once_with(5, "dashboard", "7 1 stops 1")
+            self.assertEqual(api.call_args.args[1], "editMessageText")

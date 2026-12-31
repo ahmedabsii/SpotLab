@@ -5,6 +5,7 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
+import dashboard
 import journal
 from exits import protected, request
 from interpret import Jobs, caption
@@ -41,6 +42,7 @@ class Pipeline:
         self.learning = None if fixture else Learning(self)
         self.feed = Feed()
         self.paper = Paper(db)
+        dashboard.initialize(db)
         self.feed.pinned = self.paper.active
         self.feed.on_book = self.tick
         for pair in self.paper.active:
@@ -452,6 +454,8 @@ class Pipeline:
             )
             if counter % 360 == 0:
                 cut = time.time() - 30 * 86400
+                if self.learning:
+                    dashboard.archive(self.db, cut)
                 for table, col in [
                     ("samples", "received"),
                     ("checks", "stamp"),

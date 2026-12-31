@@ -9,6 +9,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import dashboard
 import journal
 import tickets
 from audit import Audit
@@ -107,6 +108,8 @@ class Registry:
             return self.pipe.jobs.confirm(arg)
         if op == "interpreted":
             return self.pipe.jobs.finish(**json.loads(arg))
+        if op == "dashboard":
+            return dashboard.panel(self.pipe, arg)
         if op == "signal_info":
             return {"message": tickets.trace(self.db, arg)}
         if op == "ack_notice" and arg.isdecimal():

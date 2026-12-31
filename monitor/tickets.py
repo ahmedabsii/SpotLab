@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal as D
 
+import dashboard
 import journal
 from signals import LEV_RANGE, NUM, Setup, signal_limit
 
@@ -197,11 +198,12 @@ def trace(db, arg):
         return "Use /signal C1 123."
     code, mid = map(int, match.groups())
     row = db.execute(
-        """SELECT t.source,l.origin,l.verdict,l.detail,i.status,i.ms,c.status,c.age_ms,
+        """SELECT t.source,l.origin,l.verdict,l.detail,i.status,i.ms,COALESCE(c.status,a.decision),c.age_ms,
         datetime(s.stamp,'unixepoch'),round(s.received-s.stamp,1)
         FROM tracked t LEFT JOIN signal_log l ON l.source=t.source AND l.mid=?
         LEFT JOIN interpretations i ON i.source=t.source AND i.mid=?
         LEFT JOIN checks c ON c.source=t.source AND c.message=?
+        LEFT JOIN channel_archive a ON a.source=t.source AND a.mid=l.mid
         LEFT JOIN samples s ON s.source=t.source AND s.message=? AND s.kind='post'
         WHERE t.active=1 AND t.code=?""",
         (mid, mid, mid, mid, code),
@@ -227,6 +229,9 @@ def trace(db, arg):
             f"Entry · {status}"
             + (f" · quote age {age:.0f} ms" if age is not None else "")
         )
+    trade = dashboard.trade_detail(db, source, mid)
+    if trade:
+        lines.append("Selected mode · " + trade)
     events = journal.timeline(db, source, mid)
     if events:
         lines += ["Timeline · UTC", *events]
