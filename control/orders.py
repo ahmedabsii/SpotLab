@@ -450,6 +450,7 @@ class Desk:
             "/order",
             "/cancel",
             "/portfolio",
+            "/signals",
             "/validate",
             "/backtest",
             "/approve",
@@ -480,6 +481,7 @@ class Desk:
             "/addchannel",
             "/removechannel",
             "/findchannel",
+            "/signals",
             "/validate",
             "/backtest",
             "/approve",
@@ -488,7 +490,7 @@ class Desk:
             replacing = self.pending and time.monotonic() - self.pending[2] < int(
                 cfg["ttl"]
             )
-            if word not in ("/findchannel", "/validate", "/backtest"):
+            if word not in ("/findchannel", "/signals", "/validate", "/backtest"):
                 self.pending = None
                 self.generation += 1
             arg = text[len(word) :].strip()
