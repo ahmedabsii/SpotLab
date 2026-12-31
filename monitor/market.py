@@ -58,9 +58,12 @@ class Feed:
 
     def want(self, pair):
         if pair not in self.wanted and len(self.wanted) >= 26:
-            del self.wanted[
-                next(p for p in list(self.wanted)[6:] if p not in self.pinned)
-            ]
+            victim = next(
+                (p for p in list(self.wanted)[6:] if p not in self.pinned), None
+            )
+            if victim is None:
+                return
+            del self.wanted[victim]
         self.wanted[pair] = None
 
     def ingest(self, msg):

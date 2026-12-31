@@ -17,10 +17,20 @@ class Setup:
     stop: D
     targets: tuple
     reference: str = ""
-    leverage: int = 3
+    leverage: int = 1
+    target_override: int = 0
 
 
 NUM = r"[0-9]{1,12}(?:\.[0-9]{1,14})?"
+LEV = r"[1-9][0-9]{0,2}(?:\.[0-9]{1,4})?"
+LEV_RANGE = rf"{LEV}(?: *- *{LEV})?"
+
+
+def signal_limit(value):
+    """Use the lower endpoint, floor positive fractions and enforce the absolute paper limit."""
+    return min(10, *(int(D(part)) for part in value.split("-")))
+
+
 ENTRY = r"ENTRY(?: ZONE| RANGE| PRICE)?"
 STOP = r"(?:SL|STOP[ -]?LOSS)"
 
@@ -141,10 +151,8 @@ def parse(source, body, reply=False, forward=False, edited=False):
         return "invalid_levels", None
     if any((a >= b if long else a <= b) for a, b in zip(levels, levels[1:])):
         return "invalid_levels", None
-    leverage = re.search(
-        r"(?:LEVERAGE *: *|\()([1-9]\d{0,2})(?: *- *[1-9]\d{0,2})?X", text
-    )
-    limit = min(3, int(leverage[1])) if leverage else 3
+    leverage = re.search(rf"(?:LEVERAGE *: *|\()({LEV_RANGE})X", text)
+    limit = signal_limit(leverage[1]) if leverage else 1
     return "candidate", Setup(
         base + "USDT", side, low, high, stop, tuple(levels), ref, limit
     )
@@ -176,9 +184,7 @@ def explicit(source, body):
     if source == "profile_a":
         if not (
             take(r"SIGNAL ID *: *#B[0-9]+")
-            and take(
-                r"COIN *: *#[A-Z0-9]{2,16}/USDT(?: *\([1-9]\d{0,2}(?: *- *[1-9]\d{0,2})?X\))?"
-            )
+            and take(rf"COIN *: *#[A-Z0-9]{{2,16}}/USDT(?: *\({LEV_RANGE}X\))?")
             and take(
                 r"DIRECTION *: *(LONG|SHORT)(?: *\| *TYPE *: *(SWING|SCALP|INTRADAY))?"
             )
@@ -188,7 +194,7 @@ def explicit(source, body):
         if not take(r"#[A-Z0-9]{2,16} (LONG|SHORT)"):
             if not (take(r"#[A-Z0-9]{2,16}") and take("LONG|SHORT")):
                 return False
-        take(r"LEVERAGE *: *[1-9]\d{0,2}X")
+        take(rf"LEVERAGE *: *{LEV_RANGE}X")
     elif not take(r"[#$]?[A-Z0-9]{2,16} (LONG|SHORT)"):
         return False
     if not take(rf"{ENTRY} *: *\$?{NUM}(?: *- *\$?{NUM})?"):

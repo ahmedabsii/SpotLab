@@ -62,7 +62,7 @@ async def run(sample, indices, completion):
             entry=[str(s.low), str(s.high)],
             stop=str(s.stop),
             targets=list(map(str, s.targets)),
-            cap=s.leverage,
+            cap=min(3, s.leverage),
         )
         try:
             with contextlib.redirect_stdout(io.StringIO()):

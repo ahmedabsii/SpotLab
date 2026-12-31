@@ -154,7 +154,8 @@ async def exercise(
         db.execute("select style,payload from trials where closed is null")
     )
     print("Decision", db.execute("select status from checks").fetchall())
-    assert len(positions) == 3
+    count = min(3, len(s.targets))
+    assert len(positions) == count
     for style, payload_state in positions:
         state = json.loads(payload_state)
         assert (
@@ -183,7 +184,7 @@ async def exercise(
     await deliver(True)
     assert (
         not pipe.jobs.pending
-        and db.execute("select count(*) from trials").fetchone()[0] == 3
+        and db.execute("select count(*) from trials").fetchone()[0] == count
     )
     await asyncio.sleep(0.02)
     quote(s.targets[0], s.targets[0] + tick) if long else quote(
@@ -193,10 +194,10 @@ async def exercise(
     quote(s.stop, s.stop + tick) if long else quote(s.stop - tick, s.stop)
     fills = dict(db.execute("select reason,count(*) from fills group by reason"))
     print("Duplicate, edit and reply replay blocked. Synthetic exit fills", fills)
-    assert fills.get("TP1") == 3 and (len(s.targets) == 1 or fills.get("stop") == 3)
+    assert fills.get("TP1") == 1 and fills.get("stop", 0) == count - 1
     assert (
         db.execute("select count(*) from trials where closed is not null").fetchone()[0]
-        == 3
+        == count
     )
     if metrics is not None:
         metrics.update(fills=fills, duplicate_blocked=True)
