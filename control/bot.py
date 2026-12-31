@@ -7,6 +7,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +22,7 @@ import reviews
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
 HELP = """SpotLab • paper trading
+/dashboard  Compare channels, missed entries, stop exits and net results
 /mode  Select a full exit at TP1, TP2 or TP3
 /leverage  Choose the maximum paper exposure, 3x or 10x
 /protection  Keep fixed stops or step them up at earlier targets
@@ -444,6 +446,9 @@ def callback(token, query, owner, desk):
                 owner, msg, lambda body: send(token, owner, body), PAUSE.exists
             )
         return
+    if action.startswith("dash ") and len(action) <= 64:
+        show_dashboard(token, owner, action[5:], mid)
+        return
     if re.fullmatch(r"signals C[1-9][0-9]{0,8}(?: [1-9][0-9]{0,5})?", action):
         signal_page(token, owner, action.split(" ", 1)[1], mid)
         return
@@ -511,7 +516,38 @@ def signal_page(token, owner, arg, mid=None):
     return send(token, owner, text, keyboard)
 
 
+def show_dashboard(token, owner, arg, mid=None):
+    page = channel_admin.request(owner, "dashboard", arg)
+    text = page["message"]
+    keys = page.get("keyboard")
+    if mid and keys:
+        try:
+            return api(
+                token,
+                "editMessageText",
+                dict(
+                    chat_id=owner,
+                    message_id=mid,
+                    text=text,
+                    reply_markup=dict(inline_keyboard=keys),
+                ),
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code == 400 and b"message is not modified" in exc.read(2048).lower():
+                return
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return send(token, owner, text, keys)
+
+
 def picker(token, owner, cmd, data):
+    if cmd.split(" ", 1)[0] == "/dashboard":
+        match = re.fullmatch(r"/dashboard(?: [Cc]([1-9][0-9]{0,8}))?", cmd)
+        if match:
+            show_dashboard(token, owner, f"30 {match[1] or '0'} summary 1")
+        else:
+            send(token, owner, "Use /dashboard or /dashboard C1.")
+        return True
     if cmd == "/signal" or cmd.startswith("/signal "):
         send(
             token,
@@ -523,7 +559,12 @@ def picker(token, owner, cmd, data):
         signal_page(token, owner, cmd.split(" ", 1)[1])
         return True
     if cmd == "/performance":
-        send(token, owner, respond(cmd, data))
+        send(
+            token,
+            owner,
+            respond(cmd, data),
+            [[dict(text="Compare channels", callback_data="dash 30 0 summary 1")]],
+        )
         return True
     choices = {
         "/mode": [
