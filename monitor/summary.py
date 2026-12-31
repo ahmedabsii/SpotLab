@@ -6,6 +6,8 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
+from paper import describe, policy
+
 PROFILES = ("profile_d", "profile_e", "profile_b", "profile_c", "profile_a")
 
 
@@ -41,6 +43,8 @@ def snapshot(db, owner):
         "by_channel": {key: {} for key in profiles},
         "latest": {},
     }
+    data["mode"] = describe(policy(db))
+    primary = []
     data["market"] = db.execute(
         "select pairs,books,updates,reconnects from health"
     ).fetchone()
@@ -49,7 +53,10 @@ def snapshot(db, owner):
             "select closed,pnl,pair,payload,source,message from trials where style=?",
             (name,),
         ).fetchall()
-        complete = [r for r in rows if r[0] is not None]
+        complete = [
+            r for r in rows if r[0] is not None and "primary" in json.loads(r[3])
+        ]
+        primary.extend(D(r[1]) for r in complete if json.loads(r[3])["primary"])
         data["paper"][name] = totals([D(r[1]) for r in complete])
         for key in profiles:
             data["by_channel"][key][name] = totals(
@@ -66,9 +73,17 @@ def snapshot(db, owner):
         for closed, _, pair, payload, _, _ in rows:
             if not closed:
                 p = json.loads(payload)
+                if not p.get("primary", True):
+                    continue
+                if "goal" in p:
+                    data["open"].append(
+                        f"{pair} {p['side']} · TP{p['goal'] + 1} at {p['targets'][p['goal']]} · SL {p['stop']} · entry {p['entry']} · qty {p['left']} · stepped stop {p['policy']['protection']} · cap {p['ceiling']}× · exposure {D(p['exposure']):.4f}×"
+                    )
+                    continue
                 data["open"].append(
                     f"{name} {pair} {p['side']} at {p['entry']}, left {p['left']}, SL {p['stop']}, next TP {p['targets'][p['step']]}"
                 )
+    data["primary"] = totals(primary)
     for name in profiles:
         data["channels"][name] = dict(
             db.execute(

@@ -9,6 +9,48 @@ import preferences
 
 
 class Tests(unittest.TestCase):
+    def test_mode_buttons(self):
+        db = orders.connect(":memory:")
+        self.addCleanup(db.close)
+        desk = orders.Desk(db, None)
+        with (
+            patch.object(bot, "api"),
+            patch.object(bot, "send", return_value=dict(message_id=51)) as send,
+            patch.object(
+                channel_admin,
+                "request",
+                side_effect=[
+                    dict(message="settings", settings=dict(mode="tp1")),
+                    dict(message="preview", ticket="key"),
+                    dict(message="saved"),
+                ],
+            ) as rpc,
+        ):
+            bot.picker("token", 6, "/mode", {})
+            action = send.call_args.args[3][2][0]["callback_data"]
+            self.assertEqual(action, "mode tp3")
+
+            def tap(action, mid):
+                bot.callback(
+                    "token",
+                    {
+                        "id": "abc",
+                        "from": {"id": 6},
+                        "data": action,
+                        "message": {
+                            "message_id": mid,
+                            "chat": {"id": 6, "type": "private"},
+                        },
+                    },
+                    6,
+                    desk,
+                )
+
+            tap(action, 40)
+            rpc.assert_called_with(6, "mode", "tp3")
+            tap("yes", 51)
+            rpc.assert_called_with(6, "apply", "key")
+
     def test_channel_approval(self):
         db = orders.connect(":memory:")
         self.addCleanup(db.close)

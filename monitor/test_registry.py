@@ -59,6 +59,25 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already applied", (await self.reg.handle(confirm))["message"])
         return result
 
+    async def test_paper_controls(self):
+        async def read():
+            return (await self.reg.handle(dict(owner=11, op="mode")))["settings"]
+
+        self.assertNotIn(
+            "ticket", await self.reg.handle(dict(owner=99, op="leverage", arg="10x"))
+        )
+        self.assertNotIn(
+            "ticket", await self.reg.handle(dict(owner=11, op="leverage", arg="50x"))
+        )
+        await self.reg.handle(dict(owner=11, op="leverage", arg="10x"))
+        self.assertEqual((await read())["leverage"], "3x")
+        for k, v in [("mode", "tp3"), ("leverage", "10x"), ("protection", "on")]:
+            await self.change(k, v)
+        Pipeline(self.db, fixture=True)
+        self.assertEqual(
+            await read(), dict(mode="tp3", leverage="10x", protection="on")
+        )
+
     async def test_filter_survives_restart(self):
         finder = await self.reg.handle(dict(owner=11, op="findchannel", arg="TestRoom"))
         self.assertIn("TestRoom", finder["message"])

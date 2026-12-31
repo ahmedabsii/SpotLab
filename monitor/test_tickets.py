@@ -33,7 +33,7 @@ class Tickets(unittest.TestCase):
     def test_direction_bounds_and_verifier(self):
         m = msg(A)
         s = recognize(m)[1]
-        self.assertEqual((s.low, s.high, s.stop, s.leverage), (98, 100, 93, 3))
+        self.assertEqual((s.low, s.high, s.stop, s.leverage), (98, 100, 93, 10))
         self.assertEqual(recognize(msg(B))[1].targets, (D(98), D(96)))
         for e in [["100", "98"], ["98", "100"]]:
             data = dict(
@@ -48,6 +48,13 @@ class Tickets(unittest.TestCase):
             self.assertEqual(verify(m, json.dumps(data)), "verified")
             data["entry"] = ["100", "99"]
             self.assertEqual(verify(m, json.dumps(data)), "mismatch")
+
+    def test_leverage_rounds_down(self):
+        for raw, limit in [("2.99", 2), ("10-5.8", 5), ("1.9-3", 1), ("100", 10)]:
+            self.assertEqual(
+                recognize(msg(A.replace("20×", raw + "×")))[1].leverage, limit
+            )
+        self.assertIsNone(recognize(msg(A.replace("20×", "0.5×"))))
 
     def test_abstain(self):
         for body in [
