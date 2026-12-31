@@ -9,7 +9,7 @@ from statistics import median
 from interpret import caption, verify
 from learning import missed
 from review import filtered
-from templates import recognize
+from templates import forward_delay, recognize
 
 
 class Audit:
@@ -60,13 +60,14 @@ class Audit:
             text = filtered(m)
             reason = missed(m)
             if caption(m):
-                reason = "original"
+                reason = "forward" if m.fwd_from else "original"
             posts.append(
                 dict(
                     stamp=stamp,
                     text=text,
                     media=bool(m.media),
                     gate=reason,
+                    delay=forward_delay(m) if m.fwd_from else None,
                     album=bool(m.grouped_id),
                     supported=bool(recognize(m)),
                 )

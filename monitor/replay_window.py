@@ -28,11 +28,19 @@ def prepare(sample, indices):
             raise ValueError("invalid index")
         item = sample["posts"][index - 1]
         if (
-            item["gate"] not in ("original", "previously_edited")
+            item["gate"] not in ("original", "previously_edited", "forward")
+            or (
+                item["gate"] == "forward"
+                and (
+                    not item.get("supported")
+                    or item.get("delay") is None
+                    or not 0 <= item["delay"] <= 120
+                )
+            )
             or item["album"]
             or not sample["start"] <= item["stamp"] < sample["end"]
         ):
-            raise ValueError("Use direct posts only")
+            raise ValueError("Unsupported or stale replay post")
         reason, s = extract(item["text"])
         if reason != "ticket" or not s or s in [case[2] for case in cases]:
             raise ValueError("Incomplete or repeated example")
@@ -74,6 +82,7 @@ async def run(sample, indices, completion):
                     price=lambda *_: (s.low + s.high) / D(2),
                     extra=True,
                     metrics=result,
+                    delay=item.get("delay") if item["gate"] == "forward" else None,
                 )
             result["pass"] = True
         except Exception as exc:

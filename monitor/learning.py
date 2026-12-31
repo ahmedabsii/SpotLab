@@ -4,15 +4,15 @@ import re
 import time
 
 import tickets
-from templates import eligible, recognize
+from templates import eligible, fresh_forward, recognize
 
 WINDOW = 200
 
 
 def missed(m):
     text = m.raw_text or ""
-    if m.fwd_from:
-        return "forward"
+    if m.fwd_from and not fresh_forward(m):
+        return "forward_stale_or_undated"
     if m.reply_to:
         return "reply"
     if getattr(m, "edit_date", None):
@@ -91,6 +91,8 @@ class Learning:
         found = recognize(m)
         tickets.record(self.db, source, m, origin, found, self.pipe.feed)
         status = self.pipe.feed.status(found[1].pair) if found else missed(m)
+        if m.fwd_from and found:
+            status = "forwarded_" + status
         if not self.db.execute(
             "INSERT OR IGNORE INTO observations VALUES(?,?,'live',?,NULL,NULL)",
             (source, m.id, status),
@@ -150,7 +152,7 @@ class Learning:
             return (
                 f"C{code} · {title}\n"
                 + (
-                    "Enable automatic paper entries for future verified signals from this channel? No history scan. Filtered captions and AI settings apply."
+                    "Enable automatic paper entries for future verified signals from this channel? Forwarded entries require separate confirmation. No history scan. Filtered captions and AI settings apply."
                     if enable
                     else "Disable automatic entries and withdraw pending signals? Monitoring and existing positions continue."
                 )

@@ -91,7 +91,7 @@ class Study:
                     continue
                 s = found[1]
                 status = r.pipe.feed.status(s.pair)
-                counts[status] += 1
+                counts[("forwarded " if m.fwd_from else "") + status] += 1
                 if status != "listed" or sum(trials.values()) >= 10:
                     continue
                 start = (int(m.date.timestamp()) // 60 + 1) * 60000

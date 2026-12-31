@@ -6,7 +6,7 @@ import os
 import sys
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from telethon import TelegramClient
 from telethon.sessions import MemorySession
 from telethon.tl.types import (
     Message,
+    MessageFwdHeader,
     PeerChannel,
     UpdateEditChannelMessage,
     UpdateNewChannelMessage,
@@ -45,7 +46,15 @@ def historical_open(pair, posted):
 
 
 async def exercise(
-    body, posted, rows, completion, price=historical_open, *, extra=False, metrics=None
+    body,
+    posted,
+    rows,
+    completion,
+    price=historical_open,
+    *,
+    extra=False,
+    metrics=None,
+    delay=None,
 ):
     if os.getenv("SPOTLAB_VIEW") or not __debug__:
         raise RuntimeError("Isolated process with assertions required")
@@ -77,6 +86,9 @@ async def exercise(
             peer_id=peer,
             from_id=peer,
             date=now,
+            fwd_from=MessageFwdHeader(date=now - timedelta(seconds=delay))
+            if delay is not None
+            else None,
             message=body + ("\nTP1 hit" if edit else ""),
             post=True,
             out=False,
@@ -134,6 +146,12 @@ async def exercise(
     book(px)
     payload = json.dumps(dict(key=job["key"], answer=answer))
     result = await rpc("interpreted", payload)
+    if delay is not None:
+        assert result.get("review") and not pipe.paper.active
+        if metrics is not None:
+            metrics["simulated_confirmation"] = True
+        confirmed = await rpc("confirm_signal", result["review"])
+        assert "paper_opened" in confirmed["message"]
     if metrics is not None:
         metrics.update(
             hermes_s=round(duration, 3),
@@ -149,7 +167,7 @@ async def exercise(
         "handler through entry including candle lookup",
         round(time.perf_counter() - start, 3),
     )
-    assert result.get("status") == "verified"
+    assert result.get("status") == ("review" if delay is not None else "verified")
     positions = list(
         db.execute("select style,payload from trials where closed is null")
     )

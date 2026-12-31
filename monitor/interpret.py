@@ -1,5 +1,6 @@
 """Interpretations are untrusted. Only a complete independent match can advance."""
 
+import hashlib
 import json
 import re
 import secrets
@@ -12,7 +13,7 @@ from paper import policy
 from review import filtered
 from signals import NUM
 from summary import paused
-from templates import eligible, generic, recognize
+from templates import eligible, fresh_forward, generic, recognize
 
 KINDS = {"analysis", "conditional", "update", "exit", "incomplete", "other", "trade"}
 
@@ -157,9 +158,36 @@ class Jobs:
         self.pending[secrets.token_hex(16)] = (source, m, start, False)
         return True
 
+    def reserve(self, m):
+        # A forwarded copy and its original share a timestamp and usually a channel post ID.
+        # Hash the filtered caption as a fallback for hidden origins. Never persist the text.
+        header = m.fwd_from
+        peer = (
+            getattr(header, "from_id", None) if header else getattr(m, "peer_id", None)
+        )
+        mid = getattr(header, "channel_post", None) if header else m.id
+        stamp = int((header.date if header else m.date).timestamp())
+        keys = []
+        if getattr(peer, "channel_id", None) and mid:
+            keys.append(f"origin:{peer.channel_id}:{mid}")
+        body = " ".join(caption(m).split())
+        keys.append(f"caption:{stamp}:{hashlib.sha256(body.encode()).hexdigest()}")
+        db = self.pipe.db
+        if any(
+            db.execute(
+                "SELECT 1 FROM refs WHERE source='relay' AND ref=?", (k,)
+            ).fetchone()
+            for k in keys
+        ):
+            return False
+        db.executemany(
+            "INSERT INTO refs VALUES('relay',?,?)", [(k, time.time()) for k in keys]
+        )
+        return True
+
     def claim(self, sources):
         self.expire()
-        for key, (src, m, start, sent) in self.pending.items():
+        for key, (src, m, start, sent) in list(self.pending.items()):
             if sent:
                 continue
             row = self.pipe.db.execute(
@@ -167,6 +195,16 @@ class Jobs:
                 (src, m.date.timestamp()),
             ).fetchone()
             if row and (sources == "all" or "c" + str(row[0]) in sources.split(",")):
+                fresh = fresh_forward(m, time.time())
+                if not fresh or not self.reserve(m):
+                    self.pending.pop(key)
+                    self.log(
+                        src,
+                        m,
+                        start,
+                        "stale_forward" if not fresh else "duplicate_origin",
+                    )
+                    continue
                 self.pending[key] = (src, m, start, True)
                 return dict(key=key, signal=caption(m))
         return {}
@@ -177,12 +215,12 @@ class Jobs:
             return {}
         src, m, start, _ = self.pending.pop(key)
         status = verify(m, answer)
-        self.log(src, m, start, status)
         cfg = policy(self.pipe.db)
         selected = int(cfg["mode"][-1])
         known = recognize(m) if status == "verified" else None
-        if known and len(known[1].targets) < selected:
+        if known and (m.fwd_from or len(known[1].targets) < selected):
             status = "review"
+        self.log(src, m, start, status)
         if (
             status == "review"
             and not paused()
@@ -191,6 +229,8 @@ class Jobs:
             s = known[1] if known else flexible(m)
             target = min(selected, len(s.targets))
             note = "Unfamiliar wording. " if not known else ""
+            if m.fwd_from:
+                note = "Forwarded signal · check the original before approving. " + note
             if target != selected:
                 note += f"TP{selected} missing. Use TP{target} for this trade only? "
                 s = replace(s, target_override=target)

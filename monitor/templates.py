@@ -8,10 +8,29 @@ from signals import ENTRY, LEV_RANGE, NUM, STOP, explicit, parse, signal_limit
 from tickets import extract
 
 
+def forward_delay(m):
+    """Telegram's original publication time must survive a forward."""
+    stamp = getattr(m.fwd_from, "date", None)
+    if not stamp or not getattr(stamp, "tzinfo", None):
+        return None
+    return m.date.timestamp() - stamp.timestamp()
+
+
+def fresh_forward(m, now=None):
+    if not m.fwd_from:
+        return True
+    delay = forward_delay(m)
+    return (
+        delay is not None
+        and 0 <= delay <= 120
+        and (now is None or -1 <= now - m.fwd_from.date.timestamp() <= 120)
+    )
+
+
 def eligible(m):
     return not (
         m.reply_to
-        or m.fwd_from
+        or not fresh_forward(m)
         or getattr(m, "edit_date", None)
         or any(
             type(e).__name__
