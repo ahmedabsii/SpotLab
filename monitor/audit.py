@@ -26,6 +26,9 @@ class Audit:
             return {}
         m, sent = self.samples[key]
         if not sent and answer is None:
+            if key == "single":
+                self.samples.pop(key)
+                return {"signal": caption(m), "posted": int(m.date.timestamp())}
             self.samples[key] = (m, True)
             return {"signal": caption(m)}
         if sent and answer is not None:
@@ -34,6 +37,17 @@ class Audit:
         return {}
 
     async def run(self, registry, path):
+        flag = path.with_suffix(".single")
+        if flag.exists():
+            try:
+                code = int(flag.read_text())
+                flag.unlink()
+                if code != 3:
+                    raise ValueError("Only configured replay source accepted")
+                await self.single(registry, code)
+            except Exception as exc:
+                print("Single replay unavailable", type(exc).__name__)
+            return
         if not path.exists():
             return
         path.unlink()
@@ -42,6 +56,38 @@ class Audit:
             await self.replay(registry, path)
         except Exception as exc:
             print("Replay unavailable", type(exc).__name__)
+
+    async def single(self, r, code):
+        # Only a previously observed, supported ticket in an active channel.
+        peer, mid, detail = r.db.execute(
+            """SELECT t.peer,o.mid,o.detail FROM observations o
+            JOIN tracked t USING(source) WHERE t.active=1 AND t.code=? AND
+            o.origin='history' AND o.status='listed' ORDER BY o.mid DESC LIMIT 1""",
+            (code,),
+        ).fetchone()
+        async for d in r.client.iter_dialogs():
+            if d.id == peer:
+                break
+        else:
+            raise ValueError()
+        m = await r.client.get_messages(d.entity, ids=mid)
+        if (
+            not m
+            or peer not in r.active
+            or m.chat_id != peer
+            or m.id != mid
+            or not caption(m)
+            or m.grouped_id
+        ):
+            raise ValueError()
+        found = recognize(m)
+        if not found or not detail.startswith(found[1].pair + " "):
+            raise ValueError()
+        self.samples["single"] = (m, False)
+        self.until = time.monotonic() + 600
+        self.ready = True
+        asyncio.get_running_loop().call_later(600, self.samples.clear)
+        print("Single replay ready")
 
     async def replay(self, r, path):
         counts = Counter()
