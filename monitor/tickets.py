@@ -150,13 +150,14 @@ def report(db, arg):
     if not row:
         return "Unknown active channel. See /channels."
     source = row[0]
-    total, structured = db.execute(
-        "SELECT count(*),count(detail) FROM signal_log WHERE source=?", (source,)
+    total, structured, forwarded = db.execute(
+        "SELECT count(*),count(detail),count(CASE WHEN verdict LIKE 'forwarded%' THEN 1 END) FROM signal_log WHERE source=?",
+        (source,),
     ).fetchone()
     if not total:
         return f"C{code} · No ticket records yet. New posts are logged automatically. /backtest C{code} checks recent history."
     lines = [
-        f"C{code} · {total} ticket-like posts · {structured} structured · page {page}/{(total + 4) // 5}",
+        f"C{code} · {total} ticket-like posts · {structured} structured · {forwarded} forwarded · page {page}/{(total + 4) // 5}",
         "Historical rows cannot open trades. Listed means catalog eligibility only.",
     ]
     for mid, origin, verdict, detail, ai, decision in db.execute(

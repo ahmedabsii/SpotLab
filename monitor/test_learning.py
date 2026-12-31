@@ -1,5 +1,6 @@
 import time
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 
 from listener import connect
@@ -109,6 +110,78 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.db.execute("select count(*) from trials").fetchone()[0], 1
         )
+
+    def forward(self, mid, delay=3, body=F):
+        m = msg(body, mid)
+        m.fwd_from = SimpleNamespace(
+            date=m.date - timedelta(seconds=delay),
+            from_id=SimpleNamespace(channel_id=123456),
+            channel_post=11,
+        )
+        return m
+
+    async def test_forward_approval(self):
+        await self.enable()
+        m = self.forward(23)
+        self.assertEqual(
+            self.p.handle(self.src, m, "post", time.time())[2], "awaiting_hermes"
+        )
+        job = self.p.jobs.claim("c1")
+        self.assertEqual(job["signal"], F)
+        preview = self.p.jobs.finish(job["key"], self.answer)
+        self.assertIn("Forwarded signal", preview["preview"])
+        from tickets import report
+
+        self.assertIn("1 forwarded", report(self.db, "C1"))
+        self.assertFalse(self.p.paper.active)
+        self.assertIn("paper_opened", self.p.jobs.confirm(preview["review"])["message"])
+        self.assertNotIn(
+            "paper_opened", self.p.jobs.confirm(preview["review"])["message"]
+        )
+
+    async def test_original_plus_forward_and_second_channel(self):
+        await self.enable()
+        m = self.forward(23)
+        original = msg(F, 11)
+        original.peer_id = m.fwd_from.from_id
+        original.date = m.fwd_from.date
+        self.p.handle(self.src, original, "post", time.time())
+        self.assertTrue(self.p.jobs.claim("c1"))
+        self.db.execute("INSERT INTO tracked VALUES(8,987,'extra_8','test',1,0)")
+        self.db.execute("INSERT INTO consent VALUES('extra_8',0)")
+        self.p.handle("extra_8", m, "post", time.time())
+        hidden = self.forward(24)
+        hidden.fwd_from = SimpleNamespace(date=original.date)
+        self.p.handle(self.src, hidden, "post", time.time())
+        self.assertEqual(self.p.jobs.claim("all"), {})
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM interpretations WHERE status='duplicate_origin'"
+            ).fetchone()[0],
+            2,
+        )
+
+    async def test_forward_safety(self):
+        await self.enable()
+        for mid, delay in [(21, 121), (22, -3), (23, 10), (24, 1), (25, 2)]:
+            m = self.forward(mid, delay)
+            if mid == 23:
+                m.fwd_from.date = None
+            if mid == 24:
+                m.reply_to = True
+            if mid == 25:
+                m.raw_text = F + "\nBTC TP1 hit"
+            self.p.handle(self.src, m, "post", time.time())
+        self.assertFalse(self.p.jobs.pending)
+        m = self.forward(30)
+        self.p.handle(self.src, m, "post", time.time())
+        job = self.p.jobs.claim("all")
+        preview = self.p.jobs.finish(job["key"], self.answer)
+        self.p.handle(self.src, m, "edit", time.time())
+        self.assertNotIn(
+            "paper_opened", self.p.jobs.confirm(preview["review"])["message"]
+        )
+        self.assertFalse(self.p.paper.active)
 
     async def test_missing_level_requires_confirmation(self):
         await self.enable()

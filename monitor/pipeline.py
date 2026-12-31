@@ -13,6 +13,7 @@ from paper import Paper
 from review import capture
 from signals import explicit, parse
 from summary import paused, publish
+from templates import fresh_forward
 
 
 class Pipeline:
@@ -171,12 +172,24 @@ class Pipeline:
             kind == "edit",
         )
         if self.learning:
+            if kind == "post" and not fresh_forward(m, wall):
+                if found:
+                    self.save(source, m.id, found[1], "stale_forward", None)
+                return "stale_forward", None, None
             if not found:
                 if (
                     kind == "post"
                     and self.learning.authorized(source, m.id, m.date.timestamp())
                     and not paused()
                     and -1 <= wall - m.date.timestamp() <= 120
+                    and (
+                        not m.fwd_from
+                        or not re.search(
+                            r"\b(HIT|REACHED|CLOSED|FILLED|ACHIEVED|UPDATE|CANCELLED|RECAP)\b",
+                            m.raw_text or "",
+                            re.I,
+                        )
+                    )
                     and caption(m)
                     and re.search(r"\b(?:SL|STOP(?:[ -]?LOSS)?)\b", m.raw_text, re.I)
                     and re.search(
