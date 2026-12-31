@@ -4,9 +4,11 @@ import json
 import re
 import secrets
 import time
+from dataclasses import replace
 from decimal import Decimal
 
 from instrument import unsafe
+from paper import policy
 from review import filtered
 from signals import NUM
 from summary import paused
@@ -92,7 +94,7 @@ def verify(m, answer):
             tuple(map(Decimal, t)),
         )
         != (s.low, s.high, s.stop, s.targets)
-        or not 1 <= s.leverage <= 3
+        or not 1 <= s.leverage <= 10
     ):
         return "mismatch"
     return "verified" if found else "review"
@@ -176,12 +178,23 @@ class Jobs:
         src, m, start, _ = self.pending.pop(key)
         status = verify(m, answer)
         self.log(src, m, start, status)
+        cfg = policy(self.pipe.db)
+        selected = int(cfg["mode"][-1])
+        known = recognize(m) if status == "verified" else None
+        if known and len(known[1].targets) < selected:
+            status = "review"
         if (
             status == "review"
             and not paused()
             and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
         ):
-            s = flexible(m)
+            s = known[1] if known else flexible(m)
+            target = min(selected, len(s.targets))
+            note = "Unfamiliar wording. " if not known else ""
+            if target != selected:
+                note += f"TP{selected} missing. Use TP{target} for this trade only? "
+                s = replace(s, target_override=target)
+            ceiling = min(s.leverage, int(cfg["leverage"][:-1]))
             if self.pipe.feed.status(s.pair) != "listed":
                 return {"status": "instrument_blocked"}
             code = self.pipe.db.execute(
@@ -193,7 +206,7 @@ class Jobs:
             return dict(
                 status="review",
                 review=token,
-                preview=f"C{code} · post {m.id} · Confirm PAPER only · unfamiliar wording\n{s.pair} {s.side} · {s.low}–{s.high} · stop {s.stop} · targets {' / '.join(map(str, s.targets))} · max {s.leverage}x\nThree strategies · risk sizing at fill. Check the original.\nFiltered caption\n{caption(m)}",
+                preview=f"C{code} · post {m.id} · Confirm PAPER only · {note}\n{s.pair} {s.side} · {s.low}–{s.high} · stop {s.stop} · targets {' / '.join(map(str, s.targets))} · max {ceiling}x\nFull exit at TP{target} · stepped stop {cfg['protection']} · risk sizing at fill. Check the original.\nFiltered caption\n{caption(m)}",
             )
 
         if (
@@ -213,10 +226,12 @@ class Jobs:
         record = self.reviews.pop(key, None)
         if record:
             src, m, start, s = record
+            found = recognize(m)
             if (
                 not paused()
                 and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
-                and flexible(m) == s
+                and (found[1] if found else flexible(m))
+                == replace(s, target_override=0)
             ):
                 label, _, status = self.pipe.advance(
                     src, m, s, time.time(), "candidate"

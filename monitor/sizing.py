@@ -5,10 +5,22 @@ from decimal import Decimal as D
 
 
 def size(
-    equity, entry, stop, long, hours, limit, risk, fee, rate, step=D("0.00000001")
+    equity,
+    entry,
+    stop,
+    long,
+    hours,
+    limit,
+    risk,
+    fee,
+    rate,
+    step=D("0.00000001"),
+    *,
+    paper_cap=3,
 ):
     if not (
-        0 < limit <= 3
+        paper_cap in (3, 10)
+        and 0 < limit <= paper_cap
         and 0 < risk <= 1
         and min(equity, entry, stop, step) > 0
         and entry != stop

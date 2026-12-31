@@ -27,7 +27,7 @@ The monitor and its channel profiles work independently of the control bot. The 
 | /ask <question> | Sends one question and numbered paper statistics to free Hermes. |
 | /explain | Sends only three sets of numeric closed-trial totals to Hermes for a short explanation. Requires at least one close and verified free access. |
 
-The controller accepts only direct private messages with matching sender and chat IDs, rejects forwarded commands, and ignores messages over two minutes old. It opens no public port. It cannot submit exchange orders, run shell commands, change leverage or retrieve the Telegram session. A bot username can be discoverable even when access is restricted.
+The controller accepts only direct private messages with matching sender and chat IDs, rejects forwarded commands, and ignores messages over two minutes old. It opens no public port. It cannot submit exchange orders, run shell commands, change exchange leverage or retrieve the Telegram session. A bot username can be discoverable even when access is restricted.
 
 ## Asking Hermes
 
@@ -40,7 +40,7 @@ Open the bot's private chat from the Telegram account used for monitoring. Send 
 
 Use /channels for the local mapping from active C codes to your channel aliases. Refer to those codes in questions to avoid sharing names. The controller sends your question verbatim and selected snapshot data through Hermes to Nous. Never include passwords, keys, private captions or identifying details. Telegram and the provider can process the text. The controller does not pass your account ID, channel aliases, message history, position descriptions, credentials or database to the worker.
 
-The snapshot includes the open simulation count, 30-day post and candidate counts, all-time wins, closes and net simulated USDT by channel and strategy, and the latest final exit reason and whole-trade net per strategy when available. The strategies run on the same signals. A final stop can follow profitable partial exits. The snapshot cannot establish why a market moved. Verify numbers with /results, /open and /channels.
+The snapshot includes the open simulation count, 30-day post and candidate counts, all-time wins, closes and net simulated USDT by channel and strategy, and the latest final exit reason and whole-trade net per strategy when available. See [channel trading modes](../monitor/PAPER.md#channel-trading-modes) for /mode, /leverage, /protection and /performance. Only available targets are compared. The snapshot cannot establish why a market moved. Verify numbers with /results, /open and /channels.
 
 The bot checks the sender, private chat, message age and snapshot freshness. It handles one AI request at a time so /status and /pause remain usable. The isolated worker verifies free account status and zero pricing for an explicit :free model on each request. Tools and paid fallback are disabled. A failed check, timeout or unavailable quota returns an error. Try again later or use the local commands. /ask cannot change settings or place orders. Send /pause or /resume separately to control paper entries.
 

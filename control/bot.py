@@ -21,6 +21,10 @@ import reviews
 VIEW = Path("/var/lib/spotlab-view/summary.json")
 PAUSE = Path("/var/lib/spotlab-control/paused")
 HELP = """SpotLab • paper trading
+/mode  Select a full exit at TP1, TP2 or TP3
+/leverage  Choose the maximum paper exposure, 3x or 10x
+/protection  Keep fixed stops or step them up at earlier targets
+/performance  Compare single-target strategies after modeled costs
 /settings  Review budget, channels, risk filters and confirmation settings
 /usage  Daily signal checks and remaining local allowance
 /status  Monitor health
@@ -169,10 +173,14 @@ def respond(command, data):
         return "Channel strategies\n" + (
             "\n".join(data["open"]) or "No open channel positions."
         )
-    if command == "/results":
-        return "Closed channel simulations · net USDT\n" + "\n".join(
-            f"{k}  {p['net']} · {p['wins']}/{p['closed']} wins"
-            for k, p in data["paper"].items()
+    if command in ("/results", "/performance"):
+        primary = data.get("primary", dict(net="0", wins=0, closed=0))
+        return (
+            f"Selected modes · {primary['net']} USDT · {primary['wins']}/{primary['closed']} wins\nSingle-target comparisons · net USDT\n"
+            + "\n".join(
+                f"{k}  {p['net']} · {p['wins']}/{p['closed']} wins"
+                for k, p in data["paper"].items()
+            )
         )
     if command == "/checks":
         return (
@@ -382,7 +390,7 @@ def account(db, owner, cmd, data):
         count = sum(1 for c in data.get("tracked", {}).values() if c.get("automatic"))
         return (
             text
-            + f"\n{len(current)} manual holdings · {count} channels approved for paper automation"
+            + f"\n{data.get('mode', '')}\n{len(current)} manual holdings · {count} channels approved for paper automation"
         )
     closed = [
         Decimal(row[0])
@@ -426,8 +434,11 @@ def callback(token, query, owner, desk):
                 owner, msg, lambda body: send(token, owner, body), PAUSE.exists
             )
         return
+    if action in ("performance", "mode", "protection", "leverage"):
+        picker(token, owner, "/" + action, json.loads(VIEW.read_text()))
+        return
     if re.fullmatch(
-        r"(?:signals|validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}",
+        r"(?:(?:signals|validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}|mode tp[123]|leverage (?:3|10)x|protection (?:on|off))",
         action,
     ):
         desk.handle(
@@ -439,6 +450,62 @@ def callback(token, query, owner, desk):
 
 
 def picker(token, owner, cmd, data):
+    if cmd == "/performance":
+        send(token, owner, respond(cmd, data))
+        return True
+    choices = {
+        "/mode": [
+            ("tp1", "Conservative · TP1"),
+            ("tp2", "Balanced · TP2"),
+            ("tp3", "Aggressive · TP3"),
+        ],
+        "/leverage": [
+            ("3x", "Standard · up to 3×"),
+            ("10x", "Higher risk · up to 10×"),
+        ],
+        "/protection": [("off", "Keep original stop"), ("on", "Step at TP1 and TP2")],
+    }
+    if cmd in choices:
+        op = cmd[1:]
+        info = channel_admin.request(owner, op, "")
+        if "settings" not in info:
+            send(token, owner, info["message"])
+            return True
+        buttons = [
+            [
+                dict(
+                    text=("✓ " if v == info["settings"][op] else "") + label,
+                    callback_data=op + " " + v,
+                )
+            ]
+            for v, label in choices[cmd]
+        ]
+        if cmd == "/mode":
+            buttons.extend(
+                [
+                    [
+                        dict(text="Leverage cap", callback_data="leverage"),
+                        dict(text="Stop protection", callback_data="protection"),
+                    ],
+                    [dict(text="Compare performance", callback_data="performance")],
+                ]
+            )
+        hint = {
+            "/mode": "Close 100% at one target. Missing levels need approval.",
+            "/leverage": "Use the lower signal limit and cap. Risk sizing can reduce exposure further. 10× has higher risk. Liquidation is not modeled.",
+            "/protection": "At TP1 move the stop to entry. At TP2 move it to TP1. Fees and gaps can still cause a loss.",
+        }
+        send(
+            token,
+            owner,
+            "Channel paper trades · "
+            + info["message"]
+            + "\n"
+            + hint[cmd]
+            + "\nChanges apply to new trades only.",
+            buttons,
+        )
+        return True
     if cmd not in (
         "/signals",
         "/validate",

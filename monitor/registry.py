@@ -12,6 +12,7 @@ from pathlib import Path
 import tickets
 from audit import Audit
 from backtest import Study
+from paper import OPTIONS, describe, policy
 from summary import PROFILES, publish
 
 
@@ -74,6 +75,27 @@ class Registry:
             return {"message": "Owner mismatch."}
         op = req["op"]
         arg = req.get("arg", "").strip()
+        if op in OPTIONS:
+            cfg = policy(self.db)
+            value = arg.lower()
+            if not value:
+                return {"message": describe(cfg), "settings": cfg}
+            if value not in OPTIONS[op]:
+                return {"message": f"Choose /{op} from " + ", ".join(OPTIONS[op])}
+            if cfg[op] == value:
+                return {"message": "Already selected · " + describe(cfg)}
+            token = secrets.token_hex(16)
+            self.ticket = (token, time.monotonic() + 180, None, op, value)
+            cfg[op] = value
+            warning = (
+                "\n10× permits higher exposure. Risk sizing still applies. No liquidation model."
+                if cfg["leverage"] == "10x"
+                else ""
+            )
+            return {
+                "message": "New channel paper trades only · " + describe(cfg) + warning,
+                "ticket": token,
+            }
         if op == "audit":
             return self.audit.take(**json.loads(arg))
         if op == "signal":
@@ -104,6 +126,18 @@ class Registry:
             self.ticket = None
             if time.monotonic() >= expiry:
                 return {"message": "Preview expired."}
+            if enable is None and peer in OPTIONS:
+                cfg = policy(self.db)
+                cfg[peer] = title
+                self.db.execute(
+                    "UPDATE paper_policy SET mode=?,leverage=?,protection=? WHERE id=1",
+                    tuple(cfg.values()),
+                )
+                self.pipe.jobs.reviews.clear()
+                publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))
+                return {
+                    "message": "Saved for new channel paper trades · " + describe(cfg)
+                }
             if enable is None:
                 message = self.pipe.learning.command(peer, title, True)[0]
                 publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))

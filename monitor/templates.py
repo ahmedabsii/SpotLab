@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 
 from instrument import unsafe
-from signals import ENTRY, NUM, STOP, explicit, parse
+from signals import ENTRY, LEV_RANGE, NUM, STOP, explicit, parse, signal_limit
 from tickets import extract
 
 
@@ -77,8 +77,8 @@ def generic(lines):
                 return None
             targets.extend(re.findall(NUM, match[1]))
             continue
-        elif match := re.fullmatch(r"LEVERAGE *: *([1-9][0-9]{0,2})X", line):
-            items = {"lev": int(match[1])}
+        elif match := re.fullmatch(rf"LEVERAGE *: *({LEV_RANGE})X", line):
+            items = {"lev": signal_limit(match[1])}
         else:
             return None
         if fields.keys() & items.keys():
@@ -89,7 +89,7 @@ def generic(lines):
     canonical = f"{fields['base']}/USDT {fields['side']}\nENTRY: {fields['entry']}\nTARGETS: {' - '.join(targets)}\nSL: {fields['stop']}"
     s = parse("profile_d", canonical)[1]
     if s:
-        return replace(s, leverage=min(3, fields.get("lev", 1)))
+        return replace(s, leverage=fields.get("lev", 1))
 
 
 def recognize(m):

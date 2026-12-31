@@ -4,7 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal as D
 
-from signals import NUM, Setup
+from signals import LEV_RANGE, NUM, Setup, signal_limit
 
 
 def intent(body):
@@ -67,7 +67,7 @@ def extract(body):
         return "unsupported layout", None
     if base.endswith("USDT") or not base.strip("0123456789"):
         return "ambiguous ticker", None
-    lev = re.fullmatch(r"LEVERAGE *: *(?:CROSS )?([1-9][0-9]{0,2})[X×]", leverage)
+    lev = re.fullmatch(rf"LEVERAGE *: *(?:CROSS )?({LEV_RANGE})[X×]", leverage)
     prices = re.fullmatch(rf"{prefix} *: *({NUM})(?: *- *({NUM}))?", entry)
     sl = re.fullmatch(rf"STOP[ -]?LOSS *: *({NUM})", lines[-1])
     if not lev or not prices or not sl or not 1 <= len(targets) <= 12:
@@ -88,7 +88,7 @@ def extract(body):
     ):
         return "invalid levels", None
     s = Setup(
-        base + "USDT", side, lo, hi, stop, tuple(levels), leverage=min(3, int(lev[1]))
+        base + "USDT", side, lo, hi, stop, tuple(levels), leverage=signal_limit(lev[1])
     )
     if len(base) < 2:
         return "unsupported ticker", s
@@ -96,7 +96,7 @@ def extract(body):
 
 
 def description(s):
-    return f"{s.pair} {s.side} · entry {s.low}–{s.high} · SL {s.stop} · TP {' / '.join(map(str, s.targets))} · cap {s.leverage}x"
+    return f"{s.pair} {s.side} · entry {s.low}–{s.high} · SL {s.stop} · TP {' / '.join(map(str, s.targets))} · signal limit {s.leverage}x before owner cap"
 
 
 def initialize(db):

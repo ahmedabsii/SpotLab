@@ -49,7 +49,7 @@ class ExitTests(unittest.TestCase):
     def fills(self):
         return self.db.execute("SELECT reason,price FROM fills").fetchall()
 
-    def test_partial_exit_once_even_paused(self):
+    def test_remaining_modes_exit_once_even_paused(self):
         self.assertEqual(self.send(B, 1), "paper_opened")
         now = time.time()
         self.p.paper.tick("BTCUSDT", (D(106), D(107), now), now)
@@ -58,8 +58,8 @@ class ExitTests(unittest.TestCase):
             self.assertEqual(self.send("Exit now!", reply=1), "exit_closed")
         self.send("Exit now!", reply=1)
         self.send("Close now", 3, 1)
-        self.assertEqual(self.fills().count(("publisher_exit", "102")), 3)
-        self.assertEqual(len(self.fills()), 6)
+        self.assertEqual(self.fills().count(("publisher_exit", "102")), 2)
+        self.assertEqual(len(self.fills()), 3)
         for style, data in self.db.execute("SELECT style,payload FROM trials"):
             amounts = self.db.execute(
                 "SELECT quantity FROM fills WHERE style=?", (style,)
@@ -73,7 +73,7 @@ class ExitTests(unittest.TestCase):
             self.send(C + "\nClose now", 1, source="profile_c", edit=True),
             "exit_closed",
         )
-        self.assertEqual(self.fills(), [("publisher_exit", "102")] * 3)
+        self.assertEqual(self.fills(), [("publisher_exit", "102")] * 2)
 
     def test_link_and_language(self):
         self.send(B, 1)

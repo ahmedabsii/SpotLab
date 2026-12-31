@@ -10,12 +10,11 @@ from sizing import size
 
 NAMES = ("conservative", "balanced", "aggressive")
 CFG = json.loads(Path(__file__).with_name("settings.json").read_text())
-START, RISK, CAP, FEE, RATE = [
+START, RISK, FEE, RATE = [
     D(CFG[k])
     for k in (
         "starting_equity",
         "risk_fraction",
-        "max_leverage",
         "fee_per_side",
         "hourly_rate",
     )
@@ -23,24 +22,37 @@ START, RISK, CAP, FEE, RATE = [
 HOURS = 24
 
 
-def weights(name, n):
-    if n < 1 or name not in NAMES:
-        raise ValueError("invalid exit plan")
-    base = {
-        "conservative": [60, 30, 10],
-        "balanced": [40, 30, 20, 10],
-        "aggressive": [20, 20, 20, 15],
-    }[name]
-    parts = [D(x) / 100 for x in base[:n]]
-    if name == "aggressive" and n > 4:
-        parts.extend([D(".25") / (n - 4)] * (n - 4))
-    parts[-1] = 1 - sum(parts[:-1])
-    return parts
+OPTIONS = {
+    "mode": ("tp1", "tp2", "tp3"),
+    "leverage": ("3x", "10x"),
+    "protection": ("off", "on"),
+}
 
 
-def state(name, s, entry, qty, debt, now):
-    w = weights(name, len(s.targets))
+def policy(db):
+    row = db.execute(
+        "SELECT mode,leverage,protection FROM paper_policy WHERE id=1"
+    ).fetchone()
+    if not row or any(
+        value not in choices for value, choices in zip(row, OPTIONS.values())
+    ):
+        raise ValueError("Invalid paper settings")
+    return dict(zip(OPTIONS, row))
+
+
+def describe(cfg):
+    return f"{cfg['mode'].upper()} · {cfg['leverage']} ceiling · stepped stop {cfg['protection']}"
+
+
+def state(name, s, entry, qty, debt, now, cfg, primary, ceiling, equity):
+    goal = NAMES.index(name)
     return dict(
+        primary=primary,
+        policy=cfg,
+        ceiling=ceiling,
+        exposure=str(qty * entry / equity),
+        original_stop=str(s.stop),
+        goal=goal,
         reference=s.reference,
         side=s.side,
         entry=str(entry),
@@ -49,9 +61,8 @@ def state(name, s, entry, qty, debt, now):
         debt=str(debt),
         opened=now,
         stop=str(s.stop),
-        targets=list(map(str, s.targets[: len(w)])),
-        weights=list(map(str, w)),
-        step=0,
+        targets=list(map(str, s.targets[:3])),
+        step=goal,
         pnl="0",
         fee=str(FEE),
         rate=str(RATE),
@@ -76,10 +87,18 @@ def advance(p, bid, ask, now):
             reason = "publisher_exit"
         elif now >= p["expiry"]:
             reason = "timeout"
+        elif "goal" in p and sign * (px - goal) < 0:
+            if p["policy"]["protection"] == "on":
+                for j in range(i):
+                    if sign * (px - D(p["targets"][j])) >= 0:
+                        improved = entry if j == 0 else D(p["targets"][j - 1])
+                        if sign * (improved - D(p["stop"])) > 0:
+                            p["stop"] = str(improved)
+            break
         elif sign * (px - goal) >= 0:
             reason = "TP" + str(i + 1)
             price = goal
-            if i + 1 < len(p["targets"]):
+            if "goal" not in p and i + 1 < len(p["targets"]):
                 amount = qty * D(p["weights"][i])
             p["step"] += 1
         else:
@@ -105,6 +124,10 @@ class Paper:
     def __init__(self, db):
         self.db = db
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS paper_policy(
+            id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT CHECK(mode IN ('tp1','tp2','tp3')),
+            leverage TEXT CHECK(leverage IN ('3x','10x')), protection TEXT CHECK(protection IN ('on','off')));
+        INSERT OR IGNORE INTO paper_policy VALUES(1,'tp1','3x','off');
         CREATE TABLE IF NOT EXISTS publisher_exits(
           source TEXT,message INTEGER,command INTEGER,received REAL,
           PRIMARY KEY(source,message), UNIQUE(source,command));
@@ -132,7 +155,17 @@ class Paper:
             "SELECT 1 FROM publisher_exits WHERE source=? AND message=?", (source, mid)
         ).fetchone():
             return "publisher_cancelled"
-        if self.active:
+        cfg = policy(self.db)
+        target = s.target_override or int(cfg["mode"][-1])
+        if not 1 <= target <= min(3, len(s.targets)):
+            return "missing_target"
+        ceiling = min(int(cfg["leverage"][:-1]), s.leverage)
+        if any(
+            json.loads(raw).get("primary", True)
+            for (raw,) in self.db.execute(
+                "SELECT payload FROM trials WHERE closed IS NULL"
+            )
+        ):
             return "paper_busy"
         if self.db.execute(
             "SELECT 1 FROM trials WHERE source=? AND message=?", (source, mid)
@@ -142,24 +175,32 @@ class Paper:
             "SELECT 1 FROM trials WHERE pair=? AND opened>?", (s.pair, now - 300)
         ).fetchone():
             return "pair_cooldown"
-        equity = {style: START for style in NAMES}
-        for style, pnl in self.db.execute("SELECT style,pnl FROM trials"):
-            equity[style] += D(pnl)
+        equity = START + sum(
+            (
+                D(pnl)
+                for pnl, raw in self.db.execute(
+                    "SELECT pnl,payload FROM trials WHERE closed IS NOT NULL"
+                )
+                if json.loads(raw).get("primary")
+            ),
+            D(0),
+        )
         long = s.side == "LONG"
         entry = book[1] if long else book[0]
         try:
             lot = row["lotSizeFilter"]
             qty, _ = size(
-                min(equity.values()),
+                equity,
                 entry,
                 s.stop,
                 long,
                 HOURS,
-                min(CAP, D(s.leverage)),
+                D(ceiling),
                 RISK,
                 FEE,
                 RATE,
                 D(lot["basePrecision"]),
+                paper_cap=int(cfg["leverage"][:-1]),
             )
             if qty * entry < D(lot["minOrderAmt"]) or qty > D(lot["maxMarketOrderQty"]):
                 return "size_out_of_bounds"
@@ -167,9 +208,20 @@ class Paper:
             return "size_unavailable"
         self.db.execute("SAVEPOINT open_batch")
         try:
-            for name in NAMES:
-                debt = max(D(0), qty * entry - equity[name]) if long else qty
-                payload = state(name, s, entry, qty, debt, now)
+            for name in NAMES[: len(s.targets)]:
+                debt = max(D(0), qty * entry - equity) if long else qty
+                payload = state(
+                    name,
+                    s,
+                    entry,
+                    qty,
+                    debt,
+                    now,
+                    cfg,
+                    name == NAMES[target - 1],
+                    ceiling,
+                    equity,
+                )
                 self.db.execute(
                     "INSERT INTO trials VALUES(?,?,?,?,?,NULL,?,?)",
                     (source, mid, name, s.pair, now, "0", json.dumps(payload)),
@@ -196,8 +248,9 @@ class Paper:
                 continue
             if command is not None:
                 p["publisher_exit"] = True
+            previous_stop = p["stop"]
             trades = advance(p, *book[:2], now)
-            if trades:
+            if trades or p["stop"] != previous_stop:
                 changes.append(((source, mid, name), p, trades))
         if not changes:
             return

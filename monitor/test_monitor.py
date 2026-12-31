@@ -165,6 +165,6 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.execute("select count(*) from trials").fetchone()[0], 3)
         time.sleep(0.005)
         book(pipe, "119", "120", age=0)
-        self.assertEqual(db.execute("select count(*) from fills").fetchone()[0], 9)
+        self.assertEqual(db.execute("select count(*) from fills").fetchone()[0], 3)
         self.assertNotIn("Market commentary", str(list(db.iterdump())))
         db.close()

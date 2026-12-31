@@ -9,7 +9,7 @@ from decimal import Decimal as D
 from types import SimpleNamespace
 
 from listener import connect
-from paper import NAMES, weights
+from paper import policy
 from pipeline import Pipeline
 from test_monitor import B, C, F, S
 
@@ -72,15 +72,66 @@ class PaperTests(unittest.TestCase):
         pair = next(iter(self.p.paper.active))
         self.p.paper.tick(pair, (D(price), D(price), t), t)
 
-    def test_allocations(self):
-        for name in NAMES:
-            for n in range(1, 14):
-                w = weights(name, n)
-                self.assertEqual(sum(w), 1)
-                self.assertGreater(min(w), 0)
-                self.assertLessEqual(len(w), n)
-        self.assertEqual(weights("aggressive", 4)[-1], D(".4"))
-        self.assertEqual(weights("aggressive", 8)[-1], D(".0625"))
+    def primary(self):
+        return next(
+            p
+            for p in (
+                json.loads(r[0]) for r in self.db.execute("SELECT payload FROM trials")
+            )
+            if p["primary"]
+        )
+
+    def test_policy_and_steps(self):
+        self.assertEqual(
+            policy(self.db), dict(mode="tp1", leverage="3x", protection="off")
+        )
+        self.db.execute(
+            "UPDATE paper_policy SET mode='tp3', protection='on',leverage='10x'"
+        )
+        self.send()
+        self.assertEqual(self.primary()["ceiling"], 5)
+        self.db.execute(
+            "UPDATE paper_policy SET mode='tp1',protection='off',leverage='3x'"
+        )
+        self.tick("106")
+        self.p = Pipeline(self.db, fixture=True)
+        self.assertEqual(self.primary()["stop"], self.primary()["entry"])
+        self.assertEqual(self.primary()["goal"], 2)
+        self.tick("111", 3)
+        self.assertEqual(D(self.primary()["stop"]), 105)
+        self.tick("104", 4)
+        self.assertEqual(self.primary()["left"], "0.000000")
+        self.assertEqual(
+            self.db.execute(
+                "select reason from fills where style='aggressive'"
+            ).fetchone()[0],
+            "stop",
+        )
+
+    def test_short_steps(self):
+        self.db.execute("UPDATE paper_policy SET mode='tp2', protection='on'")
+        self.send(C, "profile_c")
+        self.tick("94")
+        self.assertEqual(D(self.primary()["stop"]), 100)
+        self.tick("89", 3)
+        self.assertEqual(
+            self.db.execute(
+                "select reason from fills where style='balanced'"
+            ).fetchone()[0],
+            "TP2",
+        )
+
+    def test_signal_ceiling(self):
+        self.db.execute("UPDATE paper_policy SET leverage='10x'")
+        self.send(S.replace("20x", "2x"), "profile_b")
+        self.assertEqual(self.primary()["ceiling"], 2)
+        self.assertLess(D(self.primary()["exposure"]), 2)
+
+    def test_default_cap(self):
+        self.send()
+        self.assertEqual(self.primary()["ceiling"], 3)
+        self.tick("106")
+        self.assertEqual(self.send(C, "profile_c", 2)[2], "paper_opened")
 
     def test_no_speculation(self):
         for i, addon in enumerate(
@@ -109,14 +160,14 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.count("trials"), 3)
         self.assertEqual(self.send(C, "profile_c", 2)[2], "paper_busy")
         self.tick("106")
-        self.assertEqual(self.count("fills"), 3)
+        self.assertEqual(self.count("fills"), 1)
         self.tick("107")
-        self.assertEqual(self.count("fills"), 3)
+        self.assertEqual(self.count("fills"), 1)
         self.tick("94")
-        self.assertEqual(self.count("fills"), 6)
+        self.assertEqual(self.count("fills"), 3)
         pnls = dict(self.db.execute("select style,pnl from trials"))
         self.assertGreater(D(pnls["conservative"]), D(pnls["balanced"]))
-        self.assertGreater(D(pnls["balanced"]), D(pnls["aggressive"]))
+        self.assertEqual(D(pnls["balanced"]), D(pnls["aggressive"]))
         self.assertFalse(self.p.paper.active)
 
     def test_restart_and_gap(self):
@@ -125,7 +176,7 @@ class PaperTests(unittest.TestCase):
         self.p = Pipeline(self.db, fixture=True)
         self.assertIn("BTCUSDT", self.p.feed.pinned)
         self.tick("116", 4)
-        self.assertEqual(self.count("fills"), 9)
+        self.assertEqual(self.count("fills"), 3)
         self.assertEqual(
             self.db.execute(
                 "SELECT count(*) FROM trials WHERE closed IS NULL"
@@ -144,7 +195,7 @@ class PaperTests(unittest.TestCase):
     def test_short(self):
         self.assertEqual(self.send(C, "profile_c")[2], "paper_opened")
         self.tick("88")
-        self.assertEqual(self.count("fills"), 6)
+        self.assertEqual(self.count("fills"), 2)
         for net, interest in self.db.execute("SELECT net,interest FROM fills"):
             self.assertTrue(D(net) > 0 and D(interest) > 0)
 
@@ -155,7 +206,7 @@ class PaperTests(unittest.TestCase):
             self.db.execute(
                 "select count(*) from fills where reason='timeout'"
             ).fetchone()[0],
-            3,
+            2,
         )
 
     def test_bad_books(self):
@@ -168,7 +219,9 @@ class PaperTests(unittest.TestCase):
 
         self.send()
         self.tick("106")
-        self.assertEqual(snapshot(self.db, 7)["latest"], {})
+        self.assertEqual(
+            snapshot(self.db, 7)["latest"]["conservative"]["reason"], "TP1"
+        )
         self.tick("94", 4)
         d = snapshot(self.db, 7)
         self.assertEqual(d["by_channel"]["profile_a"], d["paper"])
@@ -182,13 +235,32 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.count("fills"), 0)
         time.sleep(0.003)
         book(self.p, "116", "117", age=0)
-        self.assertEqual(self.count("fills"), 9)
+        self.assertEqual(self.count("fills"), 3)
+
+    def test_explicit_ceiling_and_rounding(self):
+        from sizing import size
+
+        inputs = (D(1000), D(101), D(100), True, 1, 10, D("0.5"), D(0), D(0), D("0.1"))
+        with self.assertRaises(ValueError):
+            size(*inputs)
+        self.assertEqual(size(*inputs, paper_cap=10)[0], D("99.0"))
+        self.send(C, "profile_c")
+        self.assertEqual(self.primary()["ceiling"], 1)
 
     def test_lower_leverage(self):
         from signals import parse
 
         self.assertEqual(parse("profile_b", S.replace("20x", "1x"))[1].leverage, 1)
         self.assertEqual(parse("profile_a", B.replace("5-10x", "2-5x"))[1].leverage, 2)
+
+    def test_saturated_comparison_feed(self):
+        feed = self.p.feed
+        for i in range(20):
+            feed.want(str(i))
+            feed.pinned.add(str(i))
+        feed.want("FULLUSDT")
+        self.assertNotIn("FULLUSDT", feed.wanted)
+        self.assertTrue(feed.pinned.issubset(feed.wanted))
 
     def test_risk(self):
         self.send()

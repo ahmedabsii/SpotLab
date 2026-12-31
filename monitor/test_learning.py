@@ -56,7 +56,7 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("BTC", shape)
             self.assertNotIn("100", shape)
             self.assertNotIn("ETH", shape)
-            self.assertLessEqual(s.leverage, 3)
+            self.assertLessEqual(s.leverage, 10)
         for bad in [
             F + "\nWait",
             F + "\n#ETH",
@@ -72,7 +72,7 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
     def test_decorated_ticket_and_relative_stops(self):
         ticket = "🔱 #BTC\n🟢 LONG\n‼️ Leverage: 10x\n✅ Entry Range: 100\n🔥 Target 1 - 105\n⛔️ Stop Loss: 95"
         s = recognize(msg(ticket))[1]
-        self.assertEqual((s.pair, s.leverage), ("BTCUSDT", 3))
+        self.assertEqual((s.pair, s.leverage), ("BTCUSDT", 10))
         self.assertIsNone(recognize(msg(ticket.replace("95", "below 95"))))
         self.assertIsNone(recognize(msg(ticket.replace("#BTC", "#BT🔥C"))))
         self.assertIsNone(recognize(msg(ticket + "\nBinance futures")))
@@ -107,7 +107,21 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.p.jobs.finish(job["key"], self.answer), {})
         self.assertIn("verified 1", self.l.report(1, self.src))
         self.assertEqual(
-            self.db.execute("select count(*) from trials").fetchone()[0], 3
+            self.db.execute("select count(*) from trials").fetchone()[0], 1
+        )
+
+    async def test_missing_level_requires_confirmation(self):
+        await self.enable()
+        self.db.execute("UPDATE paper_policy SET mode='tp3'")
+        self.emit(F, 15)
+        job = self.p.jobs.claim("c1")
+        preview = self.p.jobs.finish(job["key"], self.answer)
+        self.assertIn("TP3 missing", preview["preview"])
+        self.assertFalse(self.p.paper.active)
+        self.assertIn("paper_opened", self.p.jobs.confirm(preview["review"])["message"])
+        self.assertEqual(
+            self.p.jobs.confirm(preview["review"])["message"],
+            "Signal expired or withdrawn. No entry.",
         )
 
     async def test_edited_and_disabled(self):
