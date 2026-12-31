@@ -111,11 +111,7 @@ def request(pipe, source, m, kind, wall):
     ).rowcount:
         return review
     if waiting:
-        pipe.waiting.pop((source, mid))
-        db.execute(
-            "UPDATE checks SET status='publisher_cancelled' WHERE source=? AND message=?",
-            (source, mid),
-        )
+        pipe.stop_wait((source, mid), "publisher_cancelled")
         status = "publisher_cancelled"
     else:
         pipe.paper.tick(pair, pipe.feed.book(pair), wall)

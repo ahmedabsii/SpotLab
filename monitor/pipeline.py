@@ -5,6 +5,7 @@ import time
 from decimal import Decimal as D
 from pathlib import Path
 
+import journal
 from exits import protected, request
 from interpret import Jobs, caption
 from learning import Learning
@@ -15,10 +16,23 @@ from signals import explicit, parse
 from summary import paused, publish
 from templates import fresh_forward
 
+RECHECK_SECONDS = 30
+
+
+def between_exits(s, book):
+    bid, ask = book[:2]
+    return (
+        s.stop < bid <= ask < s.targets[0]
+        if s.side == "LONG"
+        else s.targets[0] < bid <= ask < s.stop
+    )
+
 
 class Pipeline:
     def __init__(self, db, *, fixture=False):
         self.waiting = {}
+        self.deadlines = {}
+        self.next_check = {}
         self.leads = {}
         self.db = db
         self.jobs = Jobs(self)
@@ -28,7 +42,7 @@ class Pipeline:
         self.feed = Feed()
         self.paper = Paper(db)
         self.feed.pinned = self.paper.active
-        self.feed.on_book = self.paper.tick
+        self.feed.on_book = self.tick
         for pair in self.paper.active:
             self.feed.want(pair)
         self.tol = (
@@ -51,6 +65,31 @@ class Pipeline:
             "CREATE TABLE IF NOT EXISTS checks (source TEXT, message INTEGER, pair TEXT, stamp REAL, status TEXT, age_ms REAL, PRIMARY KEY(source,message))"
         )
 
+        for source, mid in db.execute(
+            "SELECT source,message FROM checks WHERE status IN ('watching','waiting_for_book')"
+        ).fetchall():
+            db.execute(
+                "UPDATE checks SET status='restart_cancelled' WHERE source=? AND message=?",
+                (source, mid),
+            )
+            journal.event(
+                db,
+                source,
+                mid,
+                "Cancelled",
+                "Monitor restarted · no historical entry",
+                True,
+            )
+
+    def bounds(self, s):
+        below, above = (
+            (s.stop, s.targets[0]) if s.side == "LONG" else (s.targets[0], s.stop)
+        )
+        return (
+            s.low - min(s.low * self.tol, (s.low - below) / 3),
+            s.high + min(s.high * self.tol, (above - s.high) / 3),
+        )
+
     def check(self, setup):
         pair = setup.pair
         status = self.feed.status(pair)
@@ -68,14 +107,11 @@ class Pipeline:
         entry = ask if long else bid
         if age < 0 or age > 4000:
             return "stale_book", age
-        if not setup.low * (1 - self.tol) <= entry <= setup.high * (1 + self.tol):
-            return "outside_range", age
-        if not (
-            setup.stop < bid <= ask < setup.targets[0]
-            if long
-            else setup.targets[0] < bid <= ask < setup.stop
-        ):
+        if not between_exits(setup, book):
             return "crossed_exit", age
+        lower, upper = self.bounds(setup)
+        if not lower <= entry <= upper:
+            return "outside_range", age
         return "public_checks_only", age
 
     def save(self, source, mid, setup, status, age):
@@ -83,6 +119,49 @@ class Pipeline:
             "INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?,?)",
             (source, mid, setup.pair, time.time(), status, age),
         )
+
+        if self.learning:
+            book = self.feed.book(setup.pair)
+            quote = ""
+            if book and status in (
+                "watching",
+                "outside_range",
+                "crossed_exit",
+                "paper_opened",
+                "borrowing_unavailable",
+                "paper_busy",
+                "size_out_of_bounds",
+            ):
+                low, high = self.bounds(setup)
+                quote = f" · bid {book[0]} ask {book[1]} · allowed {low:.9g}–{high:.9g}"
+            message = {
+                "watching": "Checking every 30s until "
+                + time.strftime(
+                    "%H:%M:%S UTC", time.gmtime(self.deadlines.get((source, mid), 0))
+                ),
+                "unlisted": "Pair unavailable · Hermes skipped",
+                "paper_opened": "Paper position opened",
+                "crossed_exit": "Stop or TP1 boundary reached · skipped",
+                "expired": "Entry window expired",
+                "book_timeout": "No fresh quote · skipped",
+                "borrowing_unavailable": "Borrowing unavailable for this side",
+            }.get(status, status.replace("_", " "))
+            if status == "paper_opened":
+                row = self.db.execute(
+                    "SELECT payload FROM trials WHERE source=? AND message=? AND json_extract(payload,'$.primary')=1",
+                    (source, mid),
+                ).fetchone()
+                if row:
+                    state = json.loads(row[0])
+                    message += f" · TP{state['goal'] + 1} · {state['qty']} at {state['entry']} · exposure {D(state['exposure']):.3f}×"
+            journal.event(
+                self.db,
+                source,
+                mid,
+                "Gate spot",
+                message + quote,
+                status not in ("waiting_for_book", "monitor_only"),
+            )
 
     def admit(self, source, mid, setup, status, stamp):
         if paused():
@@ -111,28 +190,90 @@ class Pipeline:
             source, mid, setup, book, self.feed.rows[setup.pair], now
         )
 
-    async def recheck(self, source, mid, setup, stamp):
-        try:
-            for _ in range(20):
-                await asyncio.sleep(0.25)
-                if (source, mid) not in self.waiting:
-                    return
-                status, age = self.check(setup)
-                if status != "waiting_for_book":
-                    break
-            status = self.admit(source, mid, setup, status, stamp)
-            self.save(
-                source,
-                mid,
-                setup,
-                "book_timeout" if status == "waiting_for_book" else status,
-                age,
-            )
-        except Exception as exc:
-            print("book check failure", type(exc).__name__)
+    def stop_wait(self, key, status, age=None):
+        record = self.waiting.pop(key, None)
+        if not record:
+            return
+        setup, _ = record
+        self.deadlines.pop(key, None)
+        self.next_check.pop(key, None)
+        if not any(item[0].pair == setup.pair for item in self.waiting.values()):
+            self.feed.watching.discard(setup.pair)
+        self.save(*key, setup, status, age)
 
-        finally:
-            self.waiting.pop((source, mid), None)
+    def tick(self, pair, book, now):
+        self.paper.tick(pair, book, now)
+        if not book:
+            return
+        for key, (s, stamp) in list(self.waiting.items()):
+            if s.pair != pair:
+                continue
+            if now >= self.deadlines[key]:
+                self.stop_wait(key, "expired")
+                continue
+            # Quotes invalidate pending ideas immediately. They cannot speed up entry retries.
+            if key in self.next_check:
+                if not between_exits(s, book):
+                    self.stop_wait(key, "crossed_exit", (now - book[2]) * 1000)
+                continue
+            self.evaluate(key)
+
+    def evaluate(self, key):
+        if key not in self.waiting:
+            return
+        now = time.monotonic()
+        if time.time() >= self.deadlines[key]:
+            self.stop_wait(key, "expired")
+            return
+        retry = key in self.next_check
+        if retry and now < self.next_check[key]:
+            return
+        s, stamp = self.waiting[key]
+        status, age = self.check(s)
+        if status in ("outside_range", "waiting_for_book", "stale_book"):
+            if not retry and status != "outside_range":
+                return
+            self.next_check[key] = now + RECHECK_SECONDS
+            if not retry:
+                self.save(*key, s, "watching", age)
+            else:
+                quote = self.feed.book(s.pair)
+                detail = (
+                    f"Outside range · bid {quote[0]} ask {quote[1]}"
+                    if status == "outside_range" and quote
+                    else "No fresh quote"
+                )
+                journal.event(self.db, *key, "30s check", detail)
+            return
+        status = self.admit(*key, s, status, stamp)
+        self.stop_wait(key, status, age)
+
+    async def recheck(self, key):
+        started = time.monotonic()
+        reconnects = self.feed.reconnects
+        try:
+            while key in self.waiting:
+                # This timer checks cancellation and expiry only. No API or model calls.
+                left = min(
+                    self.deadlines[key] - time.time(),
+                    self.next_check.get(key, started + 5) - time.monotonic(),
+                )
+                await asyncio.sleep(max(0, min(1, left)))
+                if key not in self.waiting:
+                    break
+                if paused():
+                    self.stop_wait(key, "paper_paused")
+                elif time.time() >= self.deadlines[key]:
+                    self.stop_wait(key, "expired")
+                elif reconnects != self.feed.reconnects:
+                    self.stop_wait(key, "feed_interrupted")
+                elif key in self.next_check:
+                    if time.monotonic() >= self.next_check[key]:
+                        self.evaluate(key)
+                elif time.monotonic() - started >= 5:
+                    self.stop_wait(key, "book_timeout")
+        except Exception:
+            self.stop_wait(key, "watch_failed")
 
     def handle(self, source, m, kind, wall):
         result = self.classify(source, m, kind, wall)
@@ -164,6 +305,8 @@ class Pipeline:
         if result:
             self.jobs.expire(source)
             return result
+        if kind == "edit":
+            self.stop_wait((source, m.id), "edited_review")
         label, s = parse(
             "profile_d" if source.startswith("extra_") else source,
             m.raw_text or "",
@@ -213,6 +356,14 @@ class Pipeline:
             if not self.learning.authorized(source, m.id, m.date.timestamp()):
                 self.save(source, m.id, s, "monitor_only", None)
                 return "monitor_only", s.pair, "monitor_only"
+            if paused() or not -1 <= wall - m.date.timestamp() <= 120:
+                self.save(
+                    source,
+                    m.id,
+                    s,
+                    "paper_paused" if paused() else "stale_signal",
+                    None,
+                )
             queued = (
                 not paused()
                 and -1 <= wall - m.date.timestamp() <= 120
@@ -263,10 +414,24 @@ class Pipeline:
                 return "duplicate", s.pair, None
         status, age = self.check(s)
         status = self.admit(source, m.id, s, status, m.date.timestamp())
+        key = source, m.id
+        if status == "waiting_for_book" or (
+            self.learning and status == "outside_range"
+        ):
+            start = m.fwd_from.date.timestamp() if m.fwd_from else m.date.timestamp()
+            if start + 300 <= wall:
+                status = "expired"
+            elif s.pair not in self.feed.wanted:
+                status = "feed_capacity"
+            else:
+                self.waiting[key] = (s, m.date.timestamp())
+                self.deadlines[key] = start + 300
+                self.feed.watching.add(s.pair)
+                if status == "outside_range":
+                    self.next_check[key] = time.monotonic() + RECHECK_SECONDS
+                    status = "watching"
+                asyncio.create_task(self.recheck(key))
         self.save(source, m.id, s, status, age)
-        if status == "waiting_for_book":
-            self.waiting[source, m.id] = (s, wall)
-            asyncio.create_task(self.recheck(source, m.id, s, m.date.timestamp()))
         return label, s.pair, status
 
     async def heartbeat(self):

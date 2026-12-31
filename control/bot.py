@@ -31,7 +31,8 @@ HELP = """SpotLab • paper trading
 /results  Closed trials after modeled costs
 /open  Open channel trades and manual holdings
 /channels  Tracked channels and stable codes
-/signals  List detected tickets, parsed prices and decisions
+/signals  Browse signals by channel and tap a number for its history
+/signal  See one decision timeline with /signal C1 123
 /validate  Show C1 live verification results
 /approve  Enable automatic paper entries for C1
 /disable  Stop automatic paper entries for C1
@@ -168,9 +169,9 @@ def respond(command, data):
         return "New paper entries enabled. All signal checks still apply."
     if command == "/status":
         pairs, books, updates, reconnects = data["market"]
-        return f"Paper entries globally {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open channel simulations\n{pairs} USDT pairs · {books} fresh books\n{updates} updates · {reconnects} reconnects"
+        return f"Paper entries globally {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open channel simulations\n{pairs} Gate spot USDT pairs · {books} fresh books\n{updates} updates · {reconnects} reconnects"
     if command == "/open":
-        return "Channel strategies\n" + (
+        return "Gate spot · channel paper positions\n" + (
             "\n".join(data["open"]) or "No open channel positions."
         )
     if command in ("/results", "/performance"):
@@ -322,12 +323,21 @@ def signals(desk, token):
             owner = json.loads(VIEW.read_text())["owner"]
             cfg = preferences.load(db, owner)
             if PAUSE.exists() or cfg["captions"] != "on" or cfg["reviews"] != "on":
+                reason = (
+                    "paused"
+                    if PAUSE.exists()
+                    else "captions_off"
+                    if cfg["captions"] != "on"
+                    else "reviews_off"
+                )
+                channel_admin.request(owner, "signal_blocked", reason)
                 continue
             day = int(time.time() // 86400)
             row = db.execute(
                 "SELECT used FROM signal_budget WHERE day=?", (day,)
             ).fetchone()
-            if row and row[0] >= int(cfg["signals"]):
+            if (row[0] if row else 0) >= int(cfg["signals"]):
+                channel_admin.request(owner, "signal_blocked", "daily_limit")
                 continue
             job = channel_admin.request(owner, "signal", cfg["sources"])
             if (
@@ -434,11 +444,24 @@ def callback(token, query, owner, desk):
                 owner, msg, lambda body: send(token, owner, body), PAUSE.exists
             )
         return
+    if re.fullmatch(r"signals C[1-9][0-9]{0,8}(?: [1-9][0-9]{0,5})?", action):
+        signal_page(token, owner, action.split(" ", 1)[1], mid)
+        return
+    if re.fullmatch(r"trace C[1-9][0-9]{0,8} [1-9][0-9]{0,10}", action):
+        send(
+            token,
+            owner,
+            channel_admin.request(owner, "signal_info", action[6:])["message"],
+        )
+        return
+    if action == "channels_for_signals":
+        picker(token, owner, "/signals", json.loads(VIEW.read_text()))
+        return
     if action in ("performance", "mode", "protection", "leverage"):
         picker(token, owner, "/" + action, json.loads(VIEW.read_text()))
         return
     if re.fullmatch(
-        r"(?:(?:signals|validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}|mode tp[123]|leverage (?:3|10)x|protection (?:on|off))",
+        r"(?:(?:validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}|mode tp[123]|leverage (?:3|10)x|protection (?:on|off))",
         action,
     ):
         desk.handle(
@@ -449,7 +472,56 @@ def callback(token, query, owner, desk):
         )
 
 
+def signal_page(token, owner, arg, mid=None):
+    page = channel_admin.request(owner, "signals", arg)
+    text = page["message"]
+    buttons = []
+    if "page" in page:
+        code, n, last = page["code"], page["page"], page["pages"]
+        for label, index in [("‹ Previous", n - 1), ("Next ›", n + 1)]:
+            if 1 <= index <= last:
+                buttons.append(
+                    dict(text=label, callback_data=f"signals C{code} {index}")
+                )
+    keyboard = ([buttons] if buttons else []) + [
+        [dict(text="Choose channel", callback_data="channels_for_signals")]
+    ]
+    if page.get("ids"):
+        keyboard.insert(
+            0,
+            [
+                dict(text=f"#{num}", callback_data=f"trace C{code} {num}")
+                for num in page["ids"]
+            ],
+        )
+    if mid:
+        try:
+            return api(
+                token,
+                "editMessageText",
+                dict(
+                    chat_id=owner,
+                    message_id=mid,
+                    text=text,
+                    reply_markup=dict(inline_keyboard=keyboard),
+                ),
+            )
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return send(token, owner, text, keyboard)
+
+
 def picker(token, owner, cmd, data):
+    if cmd == "/signal" or cmd.startswith("/signal "):
+        send(
+            token,
+            owner,
+            channel_admin.request(owner, "signal_info", cmd[7:].strip())["message"],
+        )
+        return True
+    if cmd.startswith("/signals "):
+        signal_page(token, owner, cmd.split(" ", 1)[1])
+        return True
     if cmd == "/performance":
         send(token, owner, respond(cmd, data))
         return True
