@@ -86,8 +86,8 @@ def verify(m, answer):
         data["base"] != s.pair[:-4]
         or data["side"] != s.side
         or (
-            Decimal(e[0]),
-            Decimal(e[-1]),
+            min(map(Decimal, e)),
+            max(map(Decimal, e)),
             Decimal(data["stop"]),
             tuple(map(Decimal, t)),
         )
