@@ -17,3 +17,15 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         p.feed.rows["BTCUSDT"]["priceFilter"] = {"tickSize": "0.1"}
         answer = '{"v":1,"kind":"trade","base":"BTC","side":"LONG","entry":["100"],"stop":"95","targets":["105"]}'
         await exercise(F, 1, p.feed.rows, lambda _: answer, lambda *_: D("100"))
+        metrics = {}
+        await exercise(
+            F,
+            1,
+            p.feed.rows,
+            lambda _: answer,
+            lambda *_: D("100"),
+            delay=10,
+            metrics=metrics,
+        )
+        self.assertTrue(metrics["simulated_confirmation"])
+        self.assertEqual(metrics["verification"], "review")

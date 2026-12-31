@@ -35,7 +35,7 @@ class Window(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([p["stamp"] for p in sample["posts"]], [end - 1, start])
 
-    def test_no_duplicates_or_forwards(self):
+    def test_no_duplicates_or_undated_forwards(self):
         sample = dict(
             start=0,
             end=864000,
@@ -53,6 +53,8 @@ class Window(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(prepare(sample, ids)), 5)
         with self.assertRaises(ValueError):
             prepare(sample, [1] * 5)
-        sample["posts"][0]["gate"] = "forward"
+        sample["posts"][0].update(gate="forward", supported=True, delay=15)
+        self.assertEqual(len(prepare(sample, ids)), 5)
+        sample["posts"][0].pop("delay")
         with self.assertRaises(ValueError):
             prepare(sample, ids)
