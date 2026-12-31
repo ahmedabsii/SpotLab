@@ -26,8 +26,8 @@ The live listener now gates all automatic paper entries on [channel consent](../
 2. listener.py records the receive time before classifying text. Telethon delivers the current message body or caption without downloading the attached photo. Other chats are filtered out. The listener sends no chat messages and does not mark posts read.
 3. signals.py separates replies, forwarded messages, edits, cancellations, results, re-entry instructions and commentary. Unknown formats remain unclassified or flagged. New candidates require a single pair and direction, positive ordered prices, an entry, a stop and at least one target. It does not guess missing levels. It does not interpret chart pixels, use Hermes or forward content to an AI provider.
 4. pipeline.py deduplicates message IDs, supplied Profile A references and candidate album IDs. The first edit per message is recorded separately. Stale candidates older than five minutes skip public checks. An unrecognized symbol is never silently replaced with a similar one.
-5. market.py refreshes the Bybit public spot catalog every ten minutes and stops accepting a catalog older than 15 minutes. It checks exact USDT listing, Trading status and public UTA margin flag. The startup watch list is BTC, ETH, FET, ONDO, HYPE and TAO against USDT, filtered by current eligibility. Up to 20 additional eligible pairs subscribe on demand. Cold candidates can wait up to five seconds for a snapshot. Books are cleared after disconnection. Reconnection uses backoff.
-6. The best ask for a long or bid for a short must fit the configured 1% range buffer and both sides must remain between stop and first target. public_checks_only is a diagnostic result. It does not establish available liquidity, borrowing, collateral, account eligibility, sizing, target allocations, approval or execution. The signal monitor uses a separate settings.json snapshot. Keep it synchronized deliberately with the paper settings.
+5. market.py refreshes the Gate public spot catalog every ten minutes and stops accepting a catalog older than 15 minutes. It checks exact USDT listing, tradability and public borrowing flags when a loan is required. The startup watch list is BTC, ETH, FET, ONDO, HYPE and TAO against USDT, filtered by current eligibility. Up to 20 additional eligible pairs subscribe on demand. Cold candidates can wait up to five seconds for a snapshot. Books are cleared after disconnection. Reconnection uses backoff.
+6. The best ask for a long or bid for a short must fit the [adaptive entry band](ENTRY.md) and both sides must remain between stop and first target. public_checks_only is a diagnostic result. It does not establish available liquidity, borrowing, collateral, account eligibility, sizing, target allocations, approval or execution. The signal monitor uses a separate settings.json snapshot. Keep it synchronized deliberately with the paper settings.
 
 ## Profile coverage
 
@@ -66,7 +66,4 @@ To run the public-only feed exercise from the installed directory use /opt/spotl
 
 ## References
 
-- [Bybit order book snapshots](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook)
-- [Bybit connection and heartbeat](https://bybit-exchange.github.io/docs/v5/ws/connect)
-- [Bybit instrument definitions](https://bybit-exchange.github.io/docs/v5/market/instrument)
 - [Telethon message events](https://docs.telethon.dev/en/stable/modules/events.html)

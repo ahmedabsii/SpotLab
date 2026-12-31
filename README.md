@@ -46,7 +46,7 @@ flowchart LR
     T[Telegram text or caption] --> G{Strict template}
     G -->|Uncertain| R[Review counts]
     G -->|Explicit| V[Instrument and entry checks]
-    B[Bybit public order book] --> V
+    B[Gate public order book] --> V
     V --> P[Selected exit and comparisons]
     P --> J[(SQLite journal)]
     J --> D[Private dashboard]
@@ -54,6 +54,7 @@ flowchart LR
 ```
 
 - [Signal filters](monitor/signals.py) separate new trade tickets from replies, analysis and unsupported formats. Channel consent and independent verification govern paper entries.
+- [Signal decisions and entry timing](monitor/ENTRY.md) covers the Gate channel feed, 30-second checks and Telegram timeline.
 - [WebSocket cache](monitor/market.py) tracks both retrieval cost and quote age. A fast lookup can still return an old quote.
 - [Sizing](monitor/sizing.py) enforces a default 3× ceiling with an optional 10× paper setting and a planned risk budget. [Exit accounting](monitor/paper.py) records full exits, estimated fees and borrowing costs.
 - [Channel consent](control/README.md#channel-consent-and-review) covers future posts. Use /validate for status and /backtest for an optional local history study.
