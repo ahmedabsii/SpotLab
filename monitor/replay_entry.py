@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
@@ -22,7 +21,7 @@ from telethon.tl.types import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from listener import connect, register
-from market import catalog
+from market import bars, catalog
 from pipeline import Pipeline
 from registry import Registry
 from summary import PROFILES
@@ -31,18 +30,10 @@ from templates import recognize
 
 def historical_open(pair, posted):
     start = (posted // 60 + 1) * 60000
-    url = f"https://api.bybit.com/v5/market/kline?category=spot&symbol={pair}&interval=1&start={start}&end={start + 59999}&limit=1"
-    with urllib.request.urlopen(url, timeout=6) as response:
-        data = json.load(response)
-    row = data["result"]
-    if (
-        data["retCode"]
-        or row["category"] != "spot"
-        or row["symbol"] != pair
-        or int(row["list"][0][0]) != start
-    ):
+    rows = bars(pair, start, 1)
+    if len(rows) != 1 or rows[0][0] != start:
         raise ValueError("missing historical candle")
-    return D(row["list"][0][1])
+    return D(rows[0][1])
 
 
 async def exercise(
