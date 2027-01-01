@@ -16,7 +16,7 @@ DEFAULTS = dict(
     drift="0.25",
 )
 LIMITS = dict(
-    signals=(0, 50, "ticket requests per UTC day"),
+    signals=(0, 1000, "automatic signal checks per UTC day, local only"),
     budget=(5, 1000, "USDT"),
     cooldown=(1, 60, "minutes"),
     maxstop=(1, 10, "%"),

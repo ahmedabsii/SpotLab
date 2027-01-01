@@ -49,7 +49,10 @@ PANELS = {
     "/results": [[("Channel dashboard", "dashboard"), ("Entry checks", "checks")]],
     "/channels": [[("Add channel", "addchannel")]],
     "/status": [[("Usage", "usage")]],
-    "/settings": [[("Trading modes", "mode"), ("Preferences", "limits")]],
+    "/settings": [
+        [("Daily AI checks", "set_signals"), ("Open positions", "positions")],
+        [("Trading modes", "mode"), ("Preferences", "limits")],
+    ],
 }
 LABELS = {
     "signals": "Daily checks",
@@ -64,6 +67,7 @@ LABELS = {
     "drift": "Price drift (%)",
 }
 PROMPTS = {
+    "positions": "Reply with a maximum of 1–10 simultaneous channel positions. Manual holdings are separate.",
     "ask": "Reply with your question. Your reply and channel statistics go to free Hermes via Nous. Never send secrets.",
     "findchannel": "Reply with part of a joined channel name.",
     "addchannel": "Reply with a channel name, @username, Telegram link or ID. I’ll search your joined channels.",
@@ -761,6 +765,8 @@ def navigate(token, owner, desk, msg, data):
     def emit(text, keyboard=None):
         return send(token, owner, text, keyboard)
 
+    if cmd.startswith("/settings positions "):
+        return "/positions " + cmd.split(maxsplit=2)[2]
     if cmd == "/channels":
         desk.prompt = desk.guide = None
         emit(*channel_admin.channels(data))
@@ -814,6 +820,8 @@ def navigate(token, owner, desk, msg, data):
             if field in ("findchannel", "addchannel"):
                 emit(*channel_admin.search(owner, cmd))
                 return None
+            if field == "positions":
+                return "/positions " + cmd
             if field in preferences.DEFAULTS:
                 cmd = f"/settings {field} {cmd}"
             else:
@@ -835,6 +843,12 @@ def navigate(token, owner, desk, msg, data):
         name = name.removeprefix("set_")
         if name in PROMPTS:
             question = PROMPTS[name]
+            if name == "positions":
+                question = (
+                    channel_admin.request(owner, "positions", "")["message"]
+                    + "\n"
+                    + question
+                )
         else:
             current = preferences.load(desk.db, owner)[name]
             hint = "on/off" if name in ("reviews", "captions") else "all or C1,C3"
@@ -871,7 +885,9 @@ def navigate(token, owner, desk, msg, data):
         if cmd in ("/start", "/help"):
             body = "SpotLab · Paper only\nChoose an action. Use /cancel to discard a draft."
         elif cmd == "/settings":
-            body = "Paper settings · Channel modes apply to new channel trades. Manual orders use 1×."
+            daily = preferences.load(desk.db, owner)["signals"]
+            positions = channel_admin.request(owner, "positions", "")["message"]
+            body = f"Paper settings · channel trades\nDaily AI checks · {daily} per UTC day\n{positions}\nManual holdings are separate."
         else:
             body = account(desk.db, owner, cmd, data) or respond(cmd, data)
         keyboard = guided.keys(PANELS[cmd])

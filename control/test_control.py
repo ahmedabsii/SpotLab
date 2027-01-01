@@ -188,7 +188,10 @@ class SignalContract(unittest.TestCase):
 
         self.assertEqual(preferences.change("/settings signals 0"), ("signals", "0"))
         self.assertIsNone(preferences.change("/settings signals 2.5"))
-        self.assertIsNone(preferences.change("/settings signals 51"))
+        self.assertEqual(
+            preferences.change("/settings signals 1000"), ("signals", "1000")
+        )
+        self.assertIsNone(preferences.change("/settings signals 1001"))
         for body in ["@name", "https://example.org", "", "x" * 1501]:
             with self.assertRaises(ValueError):
                 explain.build_prompt({"signal": body})
