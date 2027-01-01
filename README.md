@@ -4,6 +4,8 @@
 
 A Python experiment that asks how much **exit timing** changes the outcome of the same market signal. Choose one full exit with [Telegram trading modes](monitor/PAPER.md#channel-trading-modes). Other available targets run as paper comparisons. The system never submits orders.
 
+[90-day forward study](monitor/FORWARD.md) · Recording rules, verification and backup procedure
+
 ## A reversal, replayed
 
 A fictional long enters at 100, reaches 105 and 110, then reverses to its fixed stop at 95.
