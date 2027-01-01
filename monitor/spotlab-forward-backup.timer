@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily private backup of SpotLab forward observations
+
+[Timer]
+OnCalendar=*-*-* 03:10:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
