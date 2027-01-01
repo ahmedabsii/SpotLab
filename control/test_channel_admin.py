@@ -286,3 +286,47 @@ class ChannelDashboard(unittest.TestCase):
             bot.callback("t", query, 5, None)
             rpc.assert_called_once_with(5, "dashboard", "7 1 stops 1")
             self.assertEqual(api.call_args.args[1], "editMessageText")
+
+
+class ContextActions(unittest.TestCase):
+    data = dict(
+        tracked={
+            "one": dict(title="Example Signals", code=1, automatic=True),
+            "two": dict(title="Sample", code=2, automatic=False),
+        }
+    )
+
+    def test_enable_and_disable_have_state(self):
+        for op in ("/approve", "/disable", "/signals"):
+            with patch.object(bot, "send") as send:
+                bot.picker("x", 7, op, self.data)
+                rows = send.call_args.args[3]
+                self.assertIn("Enabled", rows[0][0]["text"])
+                self.assertIn("Disabled", rows[1][0]["text"])
+                if op == "/approve":
+                    self.assertEqual(rows[0][0]["callback_data"], "channel C1")
+                    self.assertEqual(rows[1][0]["callback_data"], "approve C2")
+        self.assertIn("disable C1", str(channel_admin.panel(self.data, "C1")))
+        self.assertIn("approve C2", str(channel_admin.panel(self.data, "C2")))
+
+    def test_joined_results(self):
+        matches = [
+            dict(title="Example", username="example", code=1, peer="-1001234567"),
+            dict(title="Private", username="", code=None, peer="-1001234568"),
+        ]
+        with patch.object(channel_admin, "request", return_value=dict(matches=matches)):
+            _, keys = channel_admin.search(7, "ex")
+            self.assertEqual(keys[0][0]["callback_data"], "channel C1")
+            self.assertEqual(keys[1][0]["callback_data"], "addchannel -1001234568")
+
+    def test_local_question(self):
+        with patch.object(
+            channel_admin,
+            "request",
+            side_effect=[dict(ids=[23]), dict(message="No position")],
+        ) as rpc:
+            result = bot.account(
+                None, 7, "/ask What happened to the recent Example signal?", self.data
+            )
+            self.assertIn("No position", result)
+            rpc.assert_called_with(7, "signal_info", "C1 23")

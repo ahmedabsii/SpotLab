@@ -47,11 +47,7 @@ PANELS = {
     "/help": HOME,
     "/open": [[("New order", "order"), ("Results", "results")]],
     "/results": [[("Channel dashboard", "dashboard"), ("Entry checks", "checks")]],
-    "/channels": [
-        [("Find", "findchannel"), ("Add", "addchannel"), ("Remove", "removechannel")],
-        [("Validate", "validate"), ("Backtest", "backtest")],
-        [("Enable", "approve"), ("Disable", "disable")],
-    ],
+    "/channels": [[("Add channel", "addchannel")]],
     "/status": [[("Usage", "usage")]],
     "/settings": [[("Trading modes", "mode"), ("Preferences", "limits")]],
 }
@@ -70,7 +66,7 @@ LABELS = {
 PROMPTS = {
     "ask": "Reply with your question. Your reply and channel statistics go to free Hermes via Nous. Never send secrets.",
     "findchannel": "Reply with part of a joined channel name.",
-    "addchannel": "Reply with the channel @username or numeric ID.",
+    "addchannel": "Reply with a channel name, @username, Telegram link or ID. I’ll search your joined channels.",
 }
 
 
@@ -241,6 +237,10 @@ def api(token, method, payload):
 
 
 def send(token, owner, text, keyboard=None):
+    if keyboard is None and re.match(
+        r"^C[0-9]+ · (?:Paper automation |.* (?:tracked|removed)\.)", text
+    ):
+        keyboard = [[channel_admin.button("My channels", "go channels")]]
     if keyboard is None and "Reply yes to this message within " in text:
         keyboard = [
             [
@@ -408,6 +408,10 @@ def usage(db, owner):
 
 
 def account(db, owner, cmd, data):
+    if cmd.startswith("/ask "):
+        recent = channel_admin.recent(owner, cmd[5:], data)
+        if recent:
+            return recent
     if cmd == "/usage" or re.match(
         r"(?i)^/ask\s+.*(?:\b(?:usage|quota)\b|(?:free|remaining|hermes|nous).*\b(?:tokens?|credits?)\b|\b(?:tokens?|credits?) (?:left|remaining)\b)",
         cmd,
@@ -453,6 +457,22 @@ def callback(token, query, owner, desk):
     if not mid:
         return
     api(token, "answerCallbackQuery", dict(callback_query_id=query["id"]))
+    if re.fullmatch(r"channel C[1-9][0-9]{0,8}|channels [1-9][0-9]{0,5}", action):
+        data = json.loads(VIEW.read_text())
+        op, arg = action.split()
+        result = (
+            channel_admin.panel(data, arg)
+            if op == "channel"
+            else channel_admin.channels(data, int(arg))
+        )
+        send(token, owner, *result)
+        return
+    if re.fullmatch(r"sell [A-Z0-9]{2,15}", action):
+        base = action.split()[1]
+        if any(row["base"] == base for row in orders.positions(desk.db, owner)):
+            return dict(text="/order " + action, message_id=mid)
+        send(token, owner, "Holding already closed. Check /open.")
+        return
     if action.startswith("step "):
         with desk.lock:
             if (
@@ -506,8 +526,10 @@ def callback(token, query, owner, desk):
     if action.startswith("dash ") and len(action) <= 64:
         show_dashboard(token, owner, action[5:], mid)
         return
-    if re.fullmatch(r"signals C[1-9][0-9]{0,8}(?: [1-9][0-9]{0,5})?", action):
-        signal_page(token, owner, action.split(" ", 1)[1], mid)
+    if re.fullmatch(
+        r"(?:signals|history) C[1-9][0-9]{0,8}(?: [1-9][0-9]{0,5})?", action
+    ):
+        signal_page(token, owner, action.removeprefix("signals "), mid)
         return
     if re.fullmatch(r"trace C[1-9][0-9]{0,8} [1-9][0-9]{0,10}", action):
         send(
@@ -523,7 +545,7 @@ def callback(token, query, owner, desk):
         picker(token, owner, "/" + action, json.loads(VIEW.read_text()))
         return
     if re.fullmatch(
-        r"(?:(?:validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}|mode tp[123]|leverage (?:3|10)x|protection (?:on|off))",
+        r"(?:addchannel -100[0-9]{5,14}|(?:validate|approve|disable|backtest|removechannel) C[1-9][0-9]{0,8}|mode tp[123]|leverage (?:3|10)x|protection (?:on|off))",
         action,
     ):
         desk.handle(
@@ -538,16 +560,29 @@ def signal_page(token, owner, arg, mid=None):
     page = channel_admin.request(owner, "signals", arg)
     text = page["message"]
     buttons = []
+    mode = "history" if page.get("history") else "signals"
     if "page" in page:
         code, n, last = page["code"], page["page"], page["pages"]
         for label, index in [("‹ Previous", n - 1), ("Next ›", n + 1)]:
             if 1 <= index <= last:
                 buttons.append(
-                    dict(text=label, callback_data=f"signals C{code} {index}")
+                    dict(text=label, callback_data=f"{mode} C{code} {index}")
                 )
     keyboard = ([buttons] if buttons else []) + [
         [dict(text="Choose channel", callback_data="channels_for_signals")]
     ]
+    if "history" in page and "code" in page:
+        code = page["code"]
+        keyboard.insert(
+            0,
+            [
+                channel_admin.button(
+                    "Live signals" if mode == "history" else "History",
+                    ("signals" if mode == "history" else "history") + f" C{code}",
+                ),
+                channel_admin.button("Manage", f"channel C{code}"),
+            ],
+        )
     if page.get("ids"):
         keyboard.insert(
             0,
@@ -687,8 +722,14 @@ def picker(token, owner, cmd, data):
         return False
     options = [
         dict(
-            text=f"C{v['code']} · {v['title'][:35]}",
-            callback_data=cmd[1:] + f" C{v['code']}",
+            text=f"{'🟢 Enabled' if v.get('automatic') else '⚪ Disabled'} · C{v['code']} · {v['title'][:30]}",
+            callback_data=(
+                "channel"
+                if (cmd == "/approve" and v.get("automatic"))
+                or (cmd == "/disable" and not v.get("automatic"))
+                else cmd[1:]
+            )
+            + f" C{v['code']}",
         )
         for v in data.get("tracked", {}).values()
     ]
@@ -698,7 +739,16 @@ def picker(token, owner, cmd, data):
         send(
             token,
             owner,
-            f"Choose a channel for {cmd} or type {cmd} C1.",
+            "Paper entry status · choose a channel to "
+            + {
+                "/approve": "enable entries",
+                "/disable": "pause entries",
+                "/signals": "see signals",
+                "/removechannel": "remove",
+                "/backtest": "backtest",
+                "/validate": "inspect verification",
+            }[cmd]
+            + ".",
             [[b] for b in options[:30]],
         )
     return True
@@ -711,6 +761,18 @@ def navigate(token, owner, desk, msg, data):
     def emit(text, keyboard=None):
         return send(token, owner, text, keyboard)
 
+    if cmd == "/channels":
+        desk.prompt = desk.guide = None
+        emit(*channel_admin.channels(data))
+        return None
+    if (
+        cmd.startswith("/findchannel ")
+        or cmd.startswith("/addchannel ")
+        and not re.fullmatch(r"/addchannel [Cc][1-9][0-9]*", cmd)
+    ):
+        desk.prompt = desk.guide = None
+        emit(*channel_admin.search(owner, cmd.split(maxsplit=1)[1]))
+        return None
     if cmd == "/order":
         with desk.lock:
             if desk.pending and time.monotonic() - desk.pending[2] < int(
@@ -749,6 +811,9 @@ def navigate(token, owner, desk, msg, data):
                 )
                 return None
             desk.prompt = None
+            if field in ("findchannel", "addchannel"):
+                emit(*channel_admin.search(owner, cmd))
+                return None
             if field in preferences.DEFAULTS:
                 cmd = f"/settings {field} {cmd}"
             else:
@@ -809,7 +874,17 @@ def navigate(token, owner, desk, msg, data):
             body = "Paper settings · Channel modes apply to new channel trades. Manual orders use 1×."
         else:
             body = account(desk.db, owner, cmd, data) or respond(cmd, data)
-        emit(body, guided.keys(PANELS[cmd]))
+        keyboard = guided.keys(PANELS[cmd])
+        if cmd == "/open":
+            for row in orders.positions(desk.db, owner):
+                keyboard.append(
+                    [
+                        channel_admin.button(
+                            f"Sell {row['base']} · preview", "sell " + row["base"]
+                        )
+                    ]
+                )
+        emit(body, keyboard)
         return None
     return cmd
 
