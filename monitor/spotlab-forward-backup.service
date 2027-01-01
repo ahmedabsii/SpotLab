@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify and rotate SpotLab paper study snapshots
+After=spotlab-monitor.service spotlab-prices.service
+
+[Service]
+Type=oneshot
+User=spotlabtg
+Group=spotlabtg
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /opt/spotlab-tg/monitor/forward_backup.py
+ReadWritePaths=/var/lib/spotlab-monitor
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+Nice=15
+TimeoutStartSec=1h

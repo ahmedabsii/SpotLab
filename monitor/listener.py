@@ -11,6 +11,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from forward import Recorder, withdraw
 from pipeline import Pipeline
 from registry import Registry
 
@@ -36,7 +37,7 @@ def connect(path):
     return db
 
 
-def register(client, db, pipe, registry=None):
+def register(client, db, pipe, registry=None, recorder=None):
     def selected(e):
         return e.chat_id in (registry.active if registry else channels)
 
@@ -52,6 +53,26 @@ def register(client, db, pipe, registry=None):
                 return
         else:
             source = channels[e.chat_id]
+        key = None
+        if recorder and recorder.active(wall):
+            try:
+                key = recorder.capture(
+                    e.chat_id,
+                    source,
+                    m,
+                    kind,
+                    wall,
+                    getattr(getattr(e, "original_update", None), "pts", None),
+                )
+                if kind == "post" and m.date.timestamp() >= recorder.start:
+                    if key is None:
+                        return
+                    if getattr(m, "edit_date", None):
+                        kind = "edit"
+            except Exception as exc:
+                print("Forward capture failure", type(exc).__name__)
+                await client.disconnect()
+                return
         stamp = (m.edit_date if kind == "edit" else m.date) or m.date
         try:
             result = pipe.handle(source, m, kind, wall)
@@ -59,6 +80,8 @@ def register(client, db, pipe, registry=None):
             print("classification failure", type(ex).__name__)
             result = ("error", None, None)
         try:
+            if recorder:
+                recorder.decision(key, m, result)
             db.execute(
                 "INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?,?,?)",
                 (
@@ -83,6 +106,28 @@ def register(client, db, pipe, registry=None):
     async def edit(e):
         await record(e, "edit")
 
+    if recorder:
+
+        @client.on(events.MessageDeleted(func=selected))
+        async def deleted(e):
+            if not selected(e) or not e.is_channel:
+                return
+            source = registry.active[e.chat_id][0] if registry else channels[e.chat_id]
+            for mid in e.deleted_ids:
+                try:
+                    recorder.remove(
+                        e.chat_id,
+                        source,
+                        mid,
+                        time.time(),
+                        getattr(e.original_update, "pts", None),
+                    )
+                except sqlite3.Error as exc:
+                    print("Forward deletion capture failure", type(exc).__name__)
+                    await client.disconnect()
+                    return
+                withdraw(pipe, source, mid)
+
 
 async def main():
     if "SPOTLAB_CHANNELS" not in os.environ:
@@ -101,7 +146,12 @@ async def main():
     db = connect(Path(os.environ["STATE_DIRECTORY"]) / "samples.sqlite")
     pipe = Pipeline(db)
     registry = Registry(db, pipe, client, channels)
-    register(client, db, pipe, registry)
+    recorder = (
+        Recorder(Path(os.environ["STATE_DIRECTORY"]) / "forward.sqlite", time.time())
+        if os.getenv("SPOTLAB_FORWARD") == "1"
+        else None
+    )
+    register(client, db, pipe, registry, recorder)
     server = None
     try:
         await client.connect()
@@ -113,6 +163,7 @@ async def main():
         print("Telegram authenticated. Active channel filters:", len(registry.active))
         task = asyncio.gather(
             pipe.run(),
+            *([recorder.run(client, registry)] if recorder else []),
             registry.audit.run(
                 registry, Path(os.environ["STATE_DIRECTORY"]) / "audit.once"
             ),
@@ -127,6 +178,8 @@ async def main():
         if server:
             server.close()
         await client.disconnect()
+        if recorder:
+            recorder.db.close()
         db.close()
 
 
