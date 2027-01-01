@@ -20,14 +20,20 @@ def event(db, source, mid, stage, detail, notify=False):
 
 def notice(db):
     row = db.execute(
-        """SELECT e.id,t.code,e.mid,e.stage,e.detail,l.detail FROM signal_events e
+        """SELECT e.id,t.code,e.mid,e.stage,e.detail,l.detail,t.title FROM signal_events e
         JOIN tracked t USING(source) LEFT JOIN signal_log l USING(source,mid)
-        WHERE e.notify=1 AND t.active=1 AND e.at>? ORDER BY e.id LIMIT 1""",
+        WHERE e.notify=1 AND (t.active=1 OR e.stage IN ('Paper opened','Paper closed')) AND e.at>?
+        ORDER BY CASE WHEN e.stage IN ('Paper opened','Paper closed') THEN 0 ELSE 1 END, e.id LIMIT 1""",
         (time.time() - 3600,),
     ).fetchone()
     if not row:
         return {}
-    key, code, mid, stage, detail, setup = row
+    key, code, mid, stage, detail, setup, title = row
+    if stage == "Paper opened":
+        return dict(
+            id=key,
+            notice=f"Paper position opened · {title} (C{code})\n{detail}\nSignal #{mid} · simulated fill",
+        )
     ai = db.execute(
         "SELECT status FROM interpretations WHERE source=(SELECT source FROM tracked WHERE code=?) AND mid=?",
         (code, mid),

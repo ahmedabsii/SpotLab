@@ -14,7 +14,7 @@ import journal
 import tickets
 from audit import Audit
 from backtest import Study
-from paper import OPTIONS, describe, policy
+from paper import OPTIONS, describe, policy, position_limit
 from summary import PROFILES, publish
 
 
@@ -77,6 +77,20 @@ class Registry:
             return {"message": "Owner mismatch."}
         op = req["op"]
         arg = req.get("arg", "").strip()
+        if op == "positions":
+            current = position_limit(self.db)
+            if not arg:
+                return {"message": f"Open position limit · {current}", "limit": current}
+            if not re.fullmatch(r"(?:[1-9]|10)", arg):
+                return {"message": "Choose 1–10 simultaneous channel positions."}
+            if current == int(arg):
+                return {"message": f"Already set to {current}."}
+            token = secrets.token_hex(16)
+            self.ticket = (token, time.monotonic() + 180, None, "positions", int(arg))
+            return {
+                "message": f"Change the channel position limit from {current} to {arg}?\nEach new position uses up to 1/{arg} of paper equity. Existing allocations stay reserved until close. No forced exits.",
+                "ticket": token,
+            }
         if op in OPTIONS:
             cfg = policy(self.db)
             value = arg.lower()
@@ -137,6 +151,12 @@ class Registry:
             self.ticket = None
             if time.monotonic() >= expiry:
                 return {"message": "Preview expired."}
+            if enable is None and peer == "positions":
+                self.db.execute(
+                    "UPDATE position_limit SET slots=? WHERE id=1", (title,)
+                )
+                publish(self.db, self.pipe.owner, list(self.pipe.leads.values()))
+                return {"message": f"Saved · up to {title} channel paper positions."}
             if enable is None and peer in OPTIONS:
                 cfg = policy(self.db)
                 cfg[peer] = title

@@ -125,7 +125,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("3 missed", text)
         self.assertIn("1 × Pair not listed", text)
         self.assertIn("1 × Outside entry range", text)
-        self.assertIn("1 × Another position open", text)
+        self.assertIn("1 × Open position limit reached", text)
 
     async def test_navigation_and_owner(self):
         for mid in range(12):
