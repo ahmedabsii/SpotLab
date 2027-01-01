@@ -12,7 +12,7 @@ from signals import LEV_RANGE, NUM, Setup, signal_limit
 def intent(body):
     text = body[:2000].upper()
     if not re.search(
-        r"#[A-Z0-9]+(?:/|_| +/?)USDT\b|\b[A-Z0-9]{2,15}/USDT\b|#[A-Z0-9]+\b", text
+        r"#[A-Z0-9]+(?:/|_| +/?)USDT\b|\b[A-Z0-9]{1,15}/USDT\b|#[A-Z0-9]+\b", text
     ):
         return False
     return bool(
@@ -42,7 +42,7 @@ def extract(body):
     # Strip only known field-leading decorations. Never merge adjacent digits or tickers.
     lines = []
     body = re.sub(
-        r"(?i)\n[ \t]*📌 *premium *👉(?: *(?:https?://[^\s]+|@[A-Za-z0-9_]+))?[ ✅️]*\s*\Z",
+        r"(?i)\n[ \t]*[📌📍] *premium *👉(?: *(?:https?://[^\s]+|@[A-Za-z0-9_]+))?[ ✅️]*\s*\Z",
         "",
         body,
     )
@@ -55,18 +55,18 @@ def extract(body):
         if not line.isascii() and any(not c.isascii() and c not in "’×" for c in line):
             return "unsupported notation", None
         lines.append(line.upper())
-    if not 5 <= len(lines) <= 18:
+    if not 5 <= len(lines) <= 38:
         return "unsupported layout", None
     header = re.fullmatch(r"LET['’]S (LONG|SHORT) #([A-Z0-9]{1,16})/USDT", lines[0])
     coin = re.fullmatch(r"COIN *: *#([A-Z0-9]{1,16})/USDT", lines[0])
-    position = re.fullmatch(r"COIN *:? *#([A-Z0-9]{2,16})/USDT", lines[0])
+    position = re.fullmatch(r"COIN *:? *#([A-Z0-9]{1,16})/USDT", lines[0])
     direction = re.fullmatch(r"POSITION *: *(LONG|SHORT)", lines[1])
     if position and direction and len(lines) == 6:
         side, base = direction[1], position[1]
         leverage, entry = lines[2:4]
         prefix = "(?:ENTRIES|ENTRY)"
         # A space after each comma distinguishes target separators from digit grouping.
-        packed = re.fullmatch(rf"TARGETS *: *({NUM}(?: *, +{NUM}){{0,11}})", lines[4])
+        packed = re.fullmatch(rf"TARGETS *: *({NUM}(?: *, +{NUM}){{0,31}})", lines[4])
         if not packed:
             return "ambiguous targets", None
         targets = [f"{i}) {n.strip()}" for i, n in enumerate(packed[1].split(","), 1)]
@@ -90,7 +90,7 @@ def extract(body):
     lev = re.fullmatch(rf"LEVERAGE *: *(?:CROSS )?({LEV_RANGE})[X×]", leverage)
     prices = re.fullmatch(rf"{prefix} *: *({NUM})(?: *- *({NUM}))?", entry)
     sl = re.fullmatch(rf"STOP[ -]?LOSS *: *({NUM})", lines[-1])
-    if not lev or not prices or not sl or not 1 <= len(targets) <= 12:
+    if not lev or not prices or not sl or not 1 <= len(targets) <= 32:
         return "unsupported fields", None
     levels = []
     for i, line in enumerate(targets, 1):
@@ -110,8 +110,6 @@ def extract(body):
     s = Setup(
         base + "USDT", side, lo, hi, stop, tuple(levels), leverage=signal_limit(lev[1])
     )
-    if len(base) < 2:
-        return "unsupported ticker", s
     return "ticket", s
 
 

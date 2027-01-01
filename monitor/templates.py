@@ -50,7 +50,7 @@ def generic(lines):
     targets = []
     for line in lines:
         head = re.fullmatch(
-            r"(?:(?:PAIR|COIN|SYMBOL) *: *)?[#$]?([A-Z0-9]{2,16})(?:/USDT)?(?: (LONG|SHORT))?",
+            r"(?:(?:PAIR|COIN|SYMBOL) *: *)?[#$]?([A-Z0-9]{1,16})(?:/USDT)?(?: (LONG|SHORT))?",
             line,
         )
         direction = re.fullmatch(r"(?:DIRECTION *: *)?(LONG|SHORT)", line)
@@ -149,7 +149,7 @@ def recognize(m):
     s = matches[0]
     if any(replace(other, leverage=s.leverage) != s for other in matches):
         return None
-    if len(s.targets) > 12 or not s.pair[:-4].strip("0123456789"):
+    if len(s.targets) > 32 or not s.pair[:-4].strip("0123456789"):
         return None
     # Replace only a single isolated ticker, never a substring of an instruction.
     layout = "\n".join(lines)

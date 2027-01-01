@@ -6,7 +6,8 @@ import re
 import secrets
 import time
 from dataclasses import replace
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from types import SimpleNamespace
 
 import journal
 import tickets
@@ -49,6 +50,12 @@ def evidence(body):
             continue
         if not line:
             continue
+        if (
+            stop
+            and line
+            == "AFTER REACHING THE FIRST TARGET YOU CAN PUT THE REST OF THE POSITION TO BREAKEVEN."
+        ):
+            continue
         if stop and re.fullmatch(r"- *@[A-Z0-9_]+✅?", line):
             continue
         if line == "🔼 TAKE PROFIT TARGETS" and not targets:
@@ -69,12 +76,12 @@ def evidence(body):
             if not targets:
                 return
             in_list = False
-        if m := re.fullmatch(r"([A-Z0-9]{2,16})/USDT +- +(LONG|SHORT) SIGNAL", line):
+        if m := re.fullmatch(r"([A-Z0-9]{1,16})/USDT +- +(LONG|SHORT) SIGNAL", line):
             if base or side:
                 return
             base, side = m.groups()
         elif m := re.fullmatch(
-            r"➕?#([A-Z0-9]{2,16})(?: +|_|/)USDT *[|]? *(LONG|SHORT) *[🔼🔽]*", line
+            r"➕?#([A-Z0-9]{1,16})(?: +|_|/)USDT *[|]? *(LONG|SHORT) *[🔼🔽]*", line
         ):
             if base or side:
                 return
@@ -98,7 +105,7 @@ def evidence(body):
                 return
             ref = m[1]
         elif m := re.fullmatch(
-            rf"(?:COIN|PAIR|SYMBOL) *:? *#?([A-Z0-9]{{2,16}})/?USDT(?: *\(({LEV_RANGE})X\))?",
+            rf"(?:COIN|PAIR|SYMBOL) *:? *#?([A-Z0-9]{{1,16}})/?USDT(?: *\(({LEV_RANGE})X\))?",
             line,
         ):
             if base or (lev and m[2]):
@@ -128,7 +135,7 @@ def evidence(body):
                 return
             stop = Decimal(m[1])
         elif m := re.fullmatch(
-            rf"(?:TARGETS|TAKE PROFITS?|TPS) *[:=] *[🎯️ ]*({NUM}(?:(?: *- *|, +){NUM}){{0,11}})\$?",
+            rf"(?:TARGETS|TAKE PROFITS?|TPS) *[:=] *[🎯️ ]*({NUM}(?:(?: *- *|, +){NUM}){{0,31}})\$?",
             line,
         ):
             if targets:
@@ -141,14 +148,13 @@ def evidence(body):
                 return
             targets.append(Decimal(m[2]))
         elif (
-            ref
-            and stop
+            stop
             and base
             and entry
             and targets
             and side
             and not re.search(
-                r"[#$]|/USDT|\b(?:LONG|SHORT|SL|STOP|TARGETS?|ENTRY|ENTRIES|LEVERAGE|TP[0-9]*)\b",
+                r"[#$]|/USDT|\b(?:BUY|SELL|CLOSE|EXIT|ALERT|PENDING|EXAMPLE|CANCEL|INVALIDATED|SIGNAL)\b|\b(?:LONG|SHORT|SL|STOP|TARGETS?|ENTRY|ENTRIES|LEVERAGE|TP[0-9]*)\b",
                 line,
             )
         ):
@@ -156,7 +162,7 @@ def evidence(body):
         else:
             return
     if (
-        not (base and side and stop and entry and targets and len(targets) <= 12)
+        not (base and side and stop and entry and targets and len(targets) <= 32)
         or base.endswith("USDT")
         or base.isdigit()
     ):
@@ -174,6 +180,171 @@ def evidence(body):
         )
 
 
+BOUNDARY = re.compile(
+    r"(?im)^([ \t❌⭕🛑🔖⚠⛔️]*(?:SL|STOP[ -]?LOSS) *: *)((?:ABOVE|BELOW|OVER|UNDER)) +(?=\$?[0-9])"
+)
+FUTURE = re.compile(r"(?i)\b(?:FUTURES?|PERP(?:ETUAL)?)\b")
+
+
+def executable(s, body, row):
+    """Relative stops use the closest valid price strictly beyond the boundary."""
+    match = BOUNDARY.search(body)
+    if not match:
+        return s
+    below = match[2].upper() in ("BELOW", "UNDER")
+    if below != (s.side == "LONG"):
+        return None
+    tick = Decimal(row.get("priceFilter", {}).get("tickSize", "0"))
+    if not tick.is_finite() or tick <= 0:
+        return None
+    units = (s.stop / tick).to_integral_value(
+        rounding=ROUND_CEILING if below else ROUND_FLOOR
+    )
+    stop = (units + (-1 if below else 1)) * tick
+    return replace(s, stop=stop) if stop > 0 else None
+
+
+def normalized(body):
+    """Unpack alternate field labels without changing digits or joining ticker fragments."""
+    text = body.upper().translate(str.maketrans("–—−×", "---X"))
+    lines = []
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        if re.fullmatch(
+            r"[📌📍] *(?:PUBLISHED BY|PREMIUM) *👉? *@{1,2}[A-Z0-9_]+✅?", line
+        ):
+            continue
+        if re.fullmatch(r"(?:MARKET *: *)?(?:USDT )?(?:PERP(?:ETUAL)?|FUTURES?)", line):
+            continue
+        line = re.sub(
+            r"^(#[A-Z0-9]+/USDT) (?:PERP(?:ETUAL)?|FUTURES?) (LONG|SHORT)$",
+            r"\1 \2",
+            line,
+        )
+        if re.fullmatch(
+            r"EXCHANGE: *(?:GATE|BINANCE|BYBIT|MEXC|OKX|KUCOIN|BITGET|FUTURES?|SPOT|,| )+",
+            line,
+        ):
+            continue
+        line = line.lstrip("🟢🔴📍⌛🍁⛩️💠🔕⭕⚡📤💹🧿🧨🔘💡🔺 ")
+        line = re.sub(
+            r"^#([A-Z0-9]+) *[/_]USDT *\( *(LONG|SHORT) *\) *[🔽🔼]*$",
+            r"#\1/USDT \2",
+            line,
+        )
+        header = re.fullmatch(
+            r"[#$]?([A-Z0-9]{1,16})(?:/USDT)? +(LONG|SHORT) *[🔼🔽⬇⬆️↗↘↑↓]*", line
+        )
+        if (
+            not lines
+            and header
+            and header[1]
+            not in (
+                "GOING",
+                "OPEN",
+                "ENTER",
+                "NO",
+                "NOT",
+                "AVOID",
+                "CLOSE",
+                "CANCEL",
+                "EXIT",
+                "WAIT",
+                "IF",
+                "IGNORE",
+                "NEVER",
+                "BUY",
+                "SELL",
+                "POSITION",
+                "DIRECTION",
+            )
+        ):
+            line = f"#{header[1]}/USDT {header[2]}"
+        line = re.sub(
+            r"^(?:📊 *)?(?:SHOR:|LONG BELOW|SHORT ABOVE) *(?=\()", "ENTRY ", line
+        )
+        line = re.sub(
+            r"^(?:👉 *)?LEVERAGE *[:👉] *(?:CROSS *)?([0-9.]+)X +TO +([0-9.]+)X$",
+            r"LEVERAGE: \1-\2X",
+            line,
+        )
+        line = re.sub(r"^(?:ENTRY *➡️?|BUY *:) *", "ENTRY: ", line)
+        line = re.sub(r"^TARGETS *: *- *", "TARGETS: ", line)
+        line = re.sub(r"^TARGET *:", "TARGETS:", line)
+        if line.startswith("TARGETS:"):
+            line = line.replace("|", "-")
+        if line == "TAKE PROFIT":
+            continue
+        line = re.sub(r"^([1-9][0-9]?)\) +(?=[0-9])", r"TP\1: ", line)
+        lines.append(line)
+    text = "\n".join(lines)
+    text = re.sub(r"^#([A-Z0-9]+)/USDT\n(LONG|SHORT)\n", r"#\1/USDT \2\n", text)
+    text = BOUNDARY.sub(r"\1", text)
+    text = re.sub(
+        r"(?m)^([A-Z0-9]+)(?: USDT\n| )(LONG|SHORT) ENTRY ZONE:",
+        r"\1 \2\nENTRY ZONE:",
+        text,
+    )
+    text = re.sub(
+        r"(?m)^TARGETS:\n((?:[0-9.]+,?\n)+)(?=STOP LOSS:)",
+        lambda m: "TARGETS: " + ", ".join(n.rstrip(",") for n in m[1].split()) + "\n",
+        text,
+    )
+    return text
+
+
+def additional(body):
+    text = normalized(body)
+    # Only an explicit position template may use the price ladder to settle conflicting labels.
+    header = re.match(r"^#([A-Z0-9]+)/USDT (LONG|SHORT)\n", text)
+    if header and re.search(
+        r"(?im)^📊 *(?:LONG BELOW|SHORT ABOVE) *\(|^[^\n]*(?:LONG|SHORT) *[🔼🔽⬇⬆↗↘↑↓]",
+        body,
+    ):
+        options = [
+            evidence(text[: header.start(2)] + side + text[header.end(2) :])
+            for side in ("LONG", "SHORT")
+        ]
+        valid = [x for x in options if x]
+        return valid[0] if len(valid) == 1 else None
+    current = evidence(text)
+    if current:
+        return current
+    alt = recognize(
+        SimpleNamespace(raw_text=text, reply_to=None, fwd_from=None, edit_date=None)
+    )
+    return alt[1] if alt else None
+
+
+def automatic(m, s):
+    # The model must still agree with every price used. Prose alone is never a ticket.
+    text = m.raw_text.upper()
+    if re.search(
+        r"(?i)\b(?:HIT|FILLED|RECAP|UPDATE|ANALYSIS|UNLESS|WAIT|IF|IGNORE|FUTURE DELIVERY|EXAMPLE|CLOSED|CANCEL)\b",
+        text,
+    ):
+        return False
+    if re.search(r"(?m)^📌 *SIGNAL ID *:", text) and s.reference:
+        return True
+    if (
+        re.match(r"^#[A-Z0-9]+(?:/USDT)? (LONG|SHORT)\b", text)
+        and additional(m.raw_text) == s
+    ):
+        return True
+    if BOUNDARY.search(text) or (
+        normalized(m.raw_text) != m.raw_text and additional(m.raw_text) == s
+    ):
+        return bool(
+            re.search(
+                r"(?m)^(?:[#📊📍⌛⚡🟢🔴]|[A-Z0-9]+(?:/USDT)? (?:LONG|SHORT|USDT))",
+                text,
+            )
+        )
+    return False
+
+
 def flexible(m):
     """Rebuild independently labeled facts for a single owner-reviewed ticket."""
     body = m.raw_text or ""
@@ -181,14 +352,14 @@ def flexible(m):
     body = re.sub(rf"(?m)^([1-9])️?⃣ *({NUM})[ \t]*$", r"\1️⃣ \2", body)
     if not eligible(m) or len(body) > 1500 or unsafe(body):
         return None
-    grounded = evidence(body)
+    grounded = evidence(body) or additional(body)
     if grounded:
         return grounded
     text = body.upper().translate(str.maketrans("–—−", "---"))
-    if not re.search(r"\b[A-Z0-9]{2,15}/USDT\b", text):
+    if not re.search(r"\b[A-Z0-9]{1,15}/USDT\b", text):
         return None
     text = re.sub(
-        r"\b(?:GOING +|OPEN +)?(LONG|SHORT) +([#$]?[A-Z0-9]{2,15}/USDT)\b",
+        r"\b(?:GOING +|OPEN +)?(LONG|SHORT) +([#$]?[A-Z0-9]{1,15}/USDT)\b",
         r"\2 \1",
         text,
     )
@@ -209,7 +380,7 @@ def flexible(m):
         line = re.sub(r"^STOP *:", "SL:", line)
         lines.append(line)
     setup = generic(lines)
-    return setup if setup and len(setup.targets) <= 12 else None
+    return setup if setup and len(setup.targets) <= 32 else None
 
 
 def verify(m, answer):
@@ -249,11 +420,11 @@ def verify(m, answer):
             Decimal(data["stop"]),
             tuple(map(Decimal, t)),
         )
-        != (s.low, s.high, s.stop, s.targets)
+        != (s.low, s.high, s.stop, s.targets if len(t) != 3 else s.targets[:3])
         or not 1 <= s.leverage <= 10
     ):
         return "mismatch"
-    return "verified" if found else "review"
+    return "verified" if found or automatic(m, s) else "review"
 
 
 def caption(m):
@@ -410,7 +581,7 @@ class Jobs:
         journal.event(self.pipe.db, src, m.id, "Hermes", kind)
         if status in ("unverified", "mismatch", "incomplete"):
             why = tickets.extract(m.raw_text or "")[0]
-            if re.search(
+            if not BOUNDARY.search(m.raw_text or "") and re.search(
                 r"(?i)\b(?:SL|STOP[ -]?LOSS) *: *(?:ABOVE|BELOW|OVER|UNDER)\b",
                 m.raw_text or "",
             ):
@@ -423,6 +594,28 @@ class Jobs:
         cfg = policy(self.pipe.db)
         selected = int(cfg["mode"][-1])
         known = recognize(m) if status == "verified" else None
+        if status == "verified" and not known:
+            known = ("additional", flexible(m))
+        if status in ("verified", "review"):
+            setup = known[1] if known else flexible(m)
+            feed = self.pipe.feed
+            if (
+                not feed.select_signal(setup, bool(FUTURE.search(m.raw_text)))
+                or feed.status(setup.pair) != "listed"
+            ):
+                self.log(src, m, start, "instrument_blocked")
+                self.pipe.save(src, m.id, setup, "instrument_blocked", None)
+                return {"status": "instrument_blocked"}
+            setup = executable(setup, m.raw_text, feed.rows[setup.pair])
+            if not setup:
+                self.log(src, m, start, "invalid_stop")
+                return {"status": "invalid_stop"}
+            self.pipe.db.execute(
+                "UPDATE signal_log SET detail=? WHERE source=? AND mid=?",
+                (tickets.description(setup), src, m.id),
+            )
+            if known:
+                known = (known[0], setup)
         if known and (m.fwd_from or len(known[1].targets) < selected):
             status = "review"
         self.log(src, m, start, status)
@@ -431,7 +624,7 @@ class Jobs:
             and not paused()
             and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
         ):
-            s = known[1] if known else flexible(m)
+            s = setup
             target = min(selected, len(s.targets))
             note = (
                 "Check the wording and sizing. Publisher allocation is not applied. "
@@ -467,7 +660,7 @@ class Jobs:
             return dict(
                 status="review",
                 review=token,
-                preview=f"C{code} · post {m.id} · Confirm PAPER only · {note}\n{s.pair} {s.side} · {s.low}–{s.high} · stop {s.stop} · targets {' / '.join(map(str, s.targets))} · max {ceiling}x\nFull exit at TP{target} · stepped stop {cfg['protection']} · risk sizing at fill. Check the original.\nFiltered caption\n{caption(m)}",
+                preview=f"C{code} · post {m.id} · Gate {'perpetual' if feed.rows[s.pair].get('perpetual') else 'spot'} · Confirm PAPER only · {note}\n{s.pair} {s.side} · {s.low}–{s.high} · stop {s.stop} · targets {' / '.join(map(str, s.targets))} · max {ceiling}x\nFull exit at TP{target} · stepped stop {cfg['protection']} · risk sizing at fill. Check the original.\nFiltered caption\n{caption(m)}",
             )
 
         if (
@@ -477,7 +670,7 @@ class Jobs:
                 (src, m.date.timestamp()),
             ).fetchone()
         ):
-            s = recognize(m)[1]
+            s = known[1]
             if self.pipe.learning.authorized(src, m.id, m.date.timestamp()):
                 self.pipe.advance(src, m, s, time.time(), "candidate")
         return {"status": status}
@@ -491,7 +684,13 @@ class Jobs:
             if (
                 not paused()
                 and self.pipe.learning.authorized(src, m.id, m.date.timestamp())
-                and (found[1] if found else flexible(m))
+                and self.pipe.feed.select_signal(s, bool(FUTURE.search(m.raw_text)))
+                and self.pipe.feed.status(s.pair) == "listed"
+                and executable(
+                    found[1] if found else flexible(m),
+                    m.raw_text,
+                    self.pipe.feed.rows[s.pair],
+                )
                 == replace(s, target_override=0)
             ):
                 journal.event(self.pipe.db, src, m.id, "Owner review", "Confirmed")

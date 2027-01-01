@@ -65,7 +65,7 @@ class Tickets(unittest.TestCase):
             A.replace("BTC", "ßTC"),
             A.replace("BTC", "B🔥TC"),
             A.replace("LONG", "LONG SHORT"),
-            A.replace("BTC", "Q"),
+            A.replace("BTC", "1"),
             B.replace("105", "101"),
             A.replace("Cross", "Futures"),
             A.replace("93", ""),
