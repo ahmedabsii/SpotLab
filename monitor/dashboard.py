@@ -9,6 +9,8 @@ from decimal import Decimal as D
 
 PERIODS = {"1": "24h", "7": "7d", "30": "30d", "0": "All time"}
 LABELS = {
+    "relative_stop": "No exact stop price · publisher specified above or below",
+    "ineligible_caption": "Caption ineligible for interpretation",
     "unlisted": "Pair not listed",
     "inactive": "Market inactive",
     "no_uta_margin": "Margin unsupported",
@@ -115,7 +117,7 @@ def calls(pipe, now, days, code):
         """SELECT t.code,l.source,l.mid,l.detail,l.verdict,
         COALESCE(s.received,a.received,p.opened,i.stamp,c.stamp,
          (SELECT at FROM signal_events e WHERE e.source=l.source AND e.mid=l.mid ORDER BY id LIMIT 1)) AS seen,
-        COALESCE(s.label,a.label),COALESCE(c.status,a.decision),i.status,
+        COALESCE(s.label,a.label),COALESCE(c.status,a.decision,(SELECT e.detail FROM signal_events e WHERE e.source=l.source AND e.mid=l.mid AND e.stage='Routing' ORDER BY id DESC LIMIT 1)),i.status,
         p.pair,p.payload,p.closed,p.pnl,f.reason,f.price
         FROM tracked t JOIN signal_log l ON t.source=l.source AND l.origin='live'
         LEFT JOIN samples s ON s.source=l.source AND s.message=l.mid AND s.kind='post'

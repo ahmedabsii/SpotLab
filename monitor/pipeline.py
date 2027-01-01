@@ -322,6 +322,35 @@ class Pipeline:
                     self.save(source, m.id, found[1], "stale_forward", None)
                 return "stale_forward", None, None
             if not found:
+                # Keep the initial parsing observation separate from the routing decision.
+                if (
+                    kind == "post"
+                    and self.db.execute(
+                        "SELECT 1 FROM signal_log WHERE source=? AND mid=? AND origin='live'",
+                        (source, m.id),
+                    ).fetchone()
+                    and not self.db.execute(
+                        "SELECT 1 FROM samples WHERE source=? AND message=?",
+                        (source, m.id),
+                    ).fetchone()
+                ):
+                    reason = None
+                    if not self.learning.authorized(source, m.id, m.date.timestamp()):
+                        reason = "monitor_only"
+                    elif paused():
+                        reason = "paper_paused"
+                    elif not -1 <= wall - m.date.timestamp() <= 120:
+                        reason = "stale_signal"
+                    elif not caption(m):
+                        reason = "ineligible_caption"
+                    elif re.search(
+                        r"(?im)^\s*(?:SL|STOP[ -]?LOSS) *: *(?:ABOVE|BELOW|OVER|UNDER)\b",
+                        m.raw_text or "",
+                    ):
+                        reason = "relative_stop"
+                    if reason:
+                        journal.event(self.db, source, m.id, "Routing", reason)
+                        return reason, None, reason
                 if (
                     kind == "post"
                     and self.learning.authorized(source, m.id, m.date.timestamp())

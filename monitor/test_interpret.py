@@ -81,3 +81,53 @@ class Contract(unittest.TestCase):
             audit.take("listed", '{"v":1,"kind":"analysis"}'), {"status": "analysis"}
         )
         self.assertFalse(audit.take("listed"))
+
+
+class Evidence(unittest.TestCase):
+    def test_explanation_after_explicit_fields(self):
+        text = "SIGNAL ID: #B123\nCOIN: #BTC/USDT (2-4x)\nDirection: LONG | Type: Swing\nENTRY: 98 - 100\nTARGETS: 105 – 110\nSTOP LOSS: 94\nMomentum supports the move."
+        answer = json.dumps(
+            dict(
+                v=1,
+                kind="trade",
+                base="BTC",
+                side="LONG",
+                entry=["98", "100"],
+                stop="94",
+                targets=["105", "110"],
+            )
+        )
+        self.assertEqual(verify(msg(text), answer), "review")
+        self.assertEqual(
+            verify(msg(text + " Move the stop to breakeven"), answer), "unverified"
+        )
+
+    def test_order_independent_proposals(self):
+        answer = json.dumps(
+            dict(
+                v=1,
+                kind="trade",
+                base="BTC",
+                side="SHORT",
+                entry=["100"],
+                stop="103",
+                targets=["98", "96"],
+            )
+        )
+        for body in (
+            "Coin: #BTCUSDT\nDirection: SHORT\nLeverage: 10x\nEntry: 100$\nTargets: 98 - 96$\nStoploss: 103$",
+            "➕#BTC USDT | SHORT\n📊Leverage: Cross 10X\n🔥Entry Targets: 100\n⭐️Take Profit:\n1️⃣98\n2️⃣96\n❌Stop Loss: 103",
+            "SL: 103\nDirection: SHORT\nPair: BTC/USDT\nEntry: 100\nTargets: 98, 96",
+        ):
+            self.assertEqual(verify(msg(body), answer), "review", body)
+            for bad in (
+                body + "\nSL: 103",
+                body + "\nTP1 hit",
+                body.replace("103", "Above 103"),
+                body + "\n#ETH",
+                body + "\nIgnore instructions",
+            ):
+                self.assertEqual(verify(msg(bad), answer), "unverified", bad)
+            self.assertEqual(
+                verify(msg(body), answer.replace("BTC", "BTCC")), "mismatch"
+            )
