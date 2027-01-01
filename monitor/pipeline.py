@@ -162,7 +162,7 @@ class Pipeline:
                 mid,
                 "Gate spot",
                 message + quote,
-                status not in ("waiting_for_book", "monitor_only"),
+                status not in ("waiting_for_book", "monitor_only", "paper_opened"),
             )
 
     def admit(self, source, mid, setup, status, stamp):

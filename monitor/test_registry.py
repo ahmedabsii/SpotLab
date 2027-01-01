@@ -59,6 +59,19 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already applied", (await self.reg.handle(confirm))["message"])
         return result
 
+    async def test_slots(self):
+        async def call(value=""):
+            return await self.reg.handle(dict(owner=11, op="positions", arg=value))
+
+        self.assertEqual((await call())["limit"], 1)
+        for bad in ["0", "11", "1.5", "2x"]:
+            self.assertNotIn("ticket", await call(bad))
+        self.assertIn("ticket", await call("3"))
+        self.assertEqual((await call())["limit"], 1)
+        await self.change("positions", "3")
+        Pipeline(self.db, fixture=True)
+        self.assertEqual((await call())["limit"], 3)
+
     async def test_paper_controls(self):
         async def read():
             return (await self.reg.handle(dict(owner=11, op="mode")))["settings"]

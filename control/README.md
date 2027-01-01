@@ -139,7 +139,7 @@ Existing channels remain monitored after migration. Legacy layout IDs and scans 
 | `/disable C1` | Withdraw pending entries and disable automation. Keep monitoring and price exits. |
 | `/backtest C1` | Request the historical study below. |
 | `/usage` | See the local signal request allowance and UTC reset. Provider credits are unavailable. |
-| `/settings signals 5` | Set the daily signal request limit from 0 to 50. Zero blocks automatic entries. |
+| `/settings signals 5` | Set the local automatic signal check limit from 0 to 1,000 per UTC day. Zero blocks automatic entries. |
 
 Confirm or Cancel buttons are bound to the exact private preview and the authenticated owner. A direct reply of yes also works. A standalone yes cannot authorize an order. A new change can replace a pending preview. Restarts clear outstanding previews. The former /examples command redirects to channel validation. Ordinary text gets local guidance. Use /ask explicitly to send a question and channel statistics to the free model. Usage questions are handled locally.
 
@@ -158,3 +158,11 @@ Open **Channels → Add channel** and reply with part of the name, a public Tele
 Green Enabled and white Disabled refer to permission for future paper entries. Monitoring continues while disabled. Global pause, source filters, caption sharing, the free daily allowance and paper risk limits still apply. Choose a channel to see its signals, results, verification, backtest or pause and removal controls. **Positions** provides a sell preview on each manual holding. Confirm the full sale separately.
 
 **Signals** starts with live records. History opens a separate paginated view. Tap the post number to distinguish the initial parser observation from Hermes verification and the final entry decision. Ask about the latest signal using one channel name or C code to retrieve a local timeline without sending that history to the model.
+
+### Position limits and entry receipts (#50)
+
+Choose **Settings → Daily AI checks** or **Settings → Open positions**, reply with a whole number and confirm the preview. Shortcuts include `/settings signals 20` and `/settings positions 3`. The defaults remain five automatic checks per UTC day and one open primary channel position. The check budget covers signal attempts, including failures. Questions, manual drafts and analysis reviews are separate. The local ceiling does not indicate provider capacity. Free-only model and access checks remain in force.
+
+Choose 1–10 simultaneous channel positions. Each new primary position gets at most an equal share of realized paper equity and the same fraction of the account risk budget. Existing allocations remain reserved until they close. Raising the limit during an existing trade can therefore leave no capital available until that trade closes. Lowering it never forces an exit. The same pair cannot have two open primary positions. TP comparison trials share the allocation and do not consume additional slots. The manual wallet is separate.
+
+The paper engine queues an owner notification with the primary fill transaction. It includes the channel, pair, direction, size, entry, selected take profit and initial stop. The notification worker checks every four seconds and retries unacknowledged notices for up to an hour. A delivery followed by an acknowledgment failure can repeat. Manual confirmations also show exits in the fill receipt.

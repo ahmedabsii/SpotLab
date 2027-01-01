@@ -30,6 +30,10 @@ OPTIONS = {
 }
 
 
+def position_limit(db):
+    return db.execute("SELECT slots FROM position_limit WHERE id=1").fetchone()[0]
+
+
 def policy(db):
     row = db.execute(
         "SELECT mode,leverage,protection FROM paper_policy WHERE id=1"
@@ -126,6 +130,9 @@ class Paper:
         self.db = db
         journal.initialize(db)
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS position_limit(
+            id INTEGER PRIMARY KEY CHECK(id=1), slots INTEGER NOT NULL CHECK(typeof(slots)='integer' AND slots BETWEEN 1 AND 10));
+        INSERT OR IGNORE INTO position_limit VALUES(1,1);
         CREATE TABLE IF NOT EXISTS paper_policy(
             id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT CHECK(mode IN ('tp1','tp2','tp3')),
             leverage TEXT CHECK(leverage IN ('3x','10x')), protection TEXT CHECK(protection IN ('on','off')));
@@ -162,13 +169,17 @@ class Paper:
         if not 1 <= target <= min(3, len(s.targets)):
             return "missing_target"
         ceiling = min(int(cfg["leverage"][:-1]), s.leverage)
-        if any(
-            json.loads(raw).get("primary", True)
-            for (raw,) in self.db.execute(
-                "SELECT payload FROM trials WHERE closed IS NULL"
+        slots = position_limit(self.db)
+        live = {
+            pair: json.loads(raw)
+            for pair, raw in self.db.execute(
+                "SELECT pair,payload FROM trials WHERE closed IS NULL AND COALESCE(json_extract(payload,'$.primary'),1)=1"
             )
-        ):
+        }
+        if len(live) >= slots:
             return "paper_busy"
+        if s.pair in live:
+            return "pair_busy"
         if self.db.execute(
             "SELECT 1 FROM trials WHERE source=? AND message=?", (source, mid)
         ).fetchone():
@@ -187,6 +198,13 @@ class Paper:
             ),
             D(0),
         )
+        # Comparison strategies mirror a single allocation. Do not spend it again.
+        reserved = sum(
+            (D(p.get("allocation", str(equity))) for p in live.values()), D(0)
+        )
+        equity = min(equity / slots, equity - reserved)
+        if equity <= 0:
+            return "capital_reserved"
         long = s.side == "LONG"
         entry = book[1] if long else book[0]
         try:
@@ -236,10 +254,25 @@ class Paper:
                     equity,
                 )
                 payload["venue"] = row.get("venue", "fixture")
+                payload["allocation"] = str(equity)
                 self.db.execute(
                     "INSERT INTO trials VALUES(?,?,?,?,?,NULL,?,?)",
                     (source, mid, name, s.pair, now, "0", json.dumps(payload)),
                 )
+                if payload["primary"] and payload["venue"] == "Gate":
+                    action = "Sell" if long else "Buy to close"
+                    journal.event(
+                        self.db,
+                        source,
+                        mid,
+                        "Paper opened",
+                        f"{s.pair} · {s.side} · Gate spot\n"
+                        f"Filled {qty:f} {s.pair[:-4]} at {entry:f} USDT\n"
+                        f"TP{target} · {action} 100% at {s.targets[target - 1]:f} USDT\n"
+                        f"Stop loss · {s.stop:f} USDT"
+                        + (" · stepped" if cfg["protection"] == "on" else ""),
+                        True,
+                    )
             self.db.execute("RELEASE open_batch")
         except Exception:
             self.db.execute("ROLLBACK TO open_batch")

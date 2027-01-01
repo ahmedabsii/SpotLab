@@ -114,6 +114,19 @@ class Guided(unittest.TestCase):
         self.tap("step cancel")
         self.assertIsNone(self.desk.guide)
 
+    def test_position_limit_prompt(self):
+        with patch.object(
+            bot.channel_admin,
+            "request",
+            return_value={"message": "Open position limit · 1"},
+        ):
+            self.say("/settings")
+            self.assertIn("go positions", str(self.sent[-1]))
+            self.assertIn("go set_signals", str(self.sent[-1]))
+            self.tap("go positions")
+            self.assertEqual(self.say("3", len(self.sent)), "/positions 3")
+            self.assertEqual(self.say("/settings positions 4"), "/positions 4")
+
     def test_separate_settings_and_private_reply(self):
         self.say("/start")
         self.assertEqual(self.tap("go signals"), "/signals")

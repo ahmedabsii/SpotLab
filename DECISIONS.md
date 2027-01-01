@@ -147,3 +147,9 @@ Read 100 recent posts per channel, eight channels. A keyword screen for directio
 For the routing test, replay each eligible caption as a fresh post against an in-memory registry with approval enabled, the current public Gate catalog and a mock queue consumer. Preserve forward delays. Count claimed jobs before model calls, daily quotas and downstream risk checks. Of 44 jobs, 29 matched known forms and 11 could support review if the model agreed. Four remained unverified. Five other channels had no eligible candidates under this screen. No raw messages were committed.
 
 One separate free-model replay of the reported ticket matched all fields and opened an isolated simulation using the next minute's Gate open as a price proxy. Simulated duplicates and edits did not create another position. The proxy cannot establish the original executable price.
+
+## #50 · Configurable capacity and paper receipts
+
+The single-position rule in bf367cf simplified allocation for the original comparison. The five-check default in c1acf71 limited model calls during testing. Both were implementation choices. Neither came from a provider quota. The position setting now supersedes the original single-position constraint. Both defaults remain unchanged pending owner selection.
+
+Keep position capacity in the monitor database and the automatic signal budget in the controller database. Change either through a confirmed owner action. Limit capacity to ten slots to leave room for quote watches on the existing feed. Split capital and stop-risk sizing across slots. Prioritize a single committed primary entry receipt over routine checks, and retain separate comparison outcomes for measurement. Failed batches roll back their notifications.

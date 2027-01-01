@@ -343,8 +343,20 @@ def execute(db, owner, request, p):
             if not row:
                 raise Reject("Position changed. Review /portfolio.")
             close(db, row, p.price, "manual")
-    return f"Paper fill · {fmt(p.qty)} {p.base} at {fmt(p.price)} USDT\n" + portfolio(
-        db, owner
+    exits = ""
+    if p.budget is not None:
+        exits = (
+            f"Take profit · sell at {fmt(p.target)} USDT"
+            if p.target
+            else "Take profit · off"
+        ) + "\n"
+        exits += (
+            f"Stop loss · {fmt(p.stop)} USDT" if p.stop else "Holding · no stop loss"
+        ) + "\n"
+    return (
+        f"Paper fill · {fmt(p.qty)} {p.base} at {fmt(p.price)} USDT\n"
+        + exits
+        + portfolio(db, owner)
     )
 
 
@@ -461,6 +473,7 @@ class Desk:
             "/portfolio",
             "/signals",
             "/mode",
+            "/positions",
             "/leverage",
             "/protection",
             "/validate",
@@ -495,6 +508,7 @@ class Desk:
             "/findchannel",
             "/signals",
             "/mode",
+            "/positions",
             "/leverage",
             "/protection",
             "/validate",

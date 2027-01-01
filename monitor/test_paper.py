@@ -291,3 +291,79 @@ class ColdBook(unittest.IsolatedAsyncioTestCase):
                 0 if edited else 3,
             )
             db.close()
+
+
+class ConcurrentPositions(unittest.TestCase):
+    def setUp(self):
+        self.db = connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.p = Pipeline(self.db, fixture=True)
+        from registry import Registry
+        from tickets import initialize
+
+        initialize(self.db)
+
+        Registry(
+            self.db,
+            self.p,
+            None,
+            {-1009000000001: "profile_a", -1009000000002: "profile_c"},
+        )
+        market(self.p)
+        for pair, row in self.p.feed.rows.items():
+            row.update(
+                venue="Gate", id=pair[:-4] + "_USDT", borrowBase=True, borrowQuote=True
+            )
+            book(self.p, pair=pair)
+
+    def test_two_primary_fills_and_alerts(self):
+        from journal import notice
+        from paper import START
+
+        self.db.execute("UPDATE position_limit SET slots=2")
+        self.db.execute("UPDATE paper_policy SET mode='tp2'")
+
+        def deliver(source, body, mid):
+            return self.p.handle(source, msg(body, mid), "post", time.time())[2]
+
+        self.assertEqual(deliver("profile_a", B, 1), "paper_opened")
+        self.assertEqual(deliver("profile_a", B.replace("001", "002"), 2), "pair_busy")
+        self.assertEqual(deliver("profile_c", C, 3), "paper_opened")
+        self.assertEqual(deliver("profile_c", C, 4), "paper_busy")
+        self.assertEqual(
+            self.db.execute("select count(*) from trials").fetchone()[0], 5
+        )
+        rows = [
+            json.loads(r[0])
+            for r in self.db.execute(
+                "select payload from trials where json_extract(payload,'$.primary')=1"
+            )
+        ]
+        self.assertEqual(sum(D(p["allocation"]) for p in rows), START)
+        self.assertEqual(self.p.paper.active, {"BTCUSDT", "ETHUSDT"})
+        for tokens in [
+            ("LONG", "100.1 USDT", "TP2 · Sell 100% at 110", "Stop loss · 95"),
+            ("SHORT", "100 USDT", "TP2 · Buy to close 100% at 90", "Stop loss · 105"),
+        ]:
+            n = notice(self.db)
+            for expected in tokens:
+                self.assertIn(expected, n["notice"])
+            self.db.execute("update signal_events set notify=0 where id=?", (n["id"],))
+        self.assertFalse(notice(self.db))
+        self.db.execute("UPDATE position_limit SET slots=1")
+        now = time.time()
+        self.p.paper.tick("BTCUSDT", (D(94), D(95), now), now)
+        self.assertEqual(self.p.paper.active, {"ETHUSDT"})
+        self.assertEqual(deliver("profile_a", B.replace("001", "003"), 5), "paper_busy")
+
+    def test_failed_batch_has_no_notification(self):
+        import sqlite3
+
+        self.db.execute("""CREATE TRIGGER reject_second BEFORE INSERT ON trials WHEN NEW.style='balanced'
+        BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.p.handle("profile_a", msg(B), "post", time.time())
+        self.assertFalse(self.db.execute("select * from trials").fetchall())
+        self.assertFalse(
+            self.db.execute("select * from signal_events where notify=1").fetchall()
+        )
