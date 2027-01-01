@@ -1,0 +1,24 @@
+[Unit]
+Description=SpotLab 90-day public price evidence (no trading credentials)
+After=network-online.target spotlab-monitor.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=spotlabtg
+Group=spotlabtg
+WorkingDirectory=/opt/spotlab-tg/monitor
+ExecStart=/opt/spotlab-tg/venv/bin/python -IBu /opt/spotlab-tg/monitor/forward_prices.py
+ReadWritePaths=/var/lib/spotlab-monitor
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
