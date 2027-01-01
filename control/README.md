@@ -150,3 +150,11 @@ Only an explicit backtest requests up to 200 recent posts for a channel. The wor
 The study uses no model tokens and cannot open positions or grant consent. It excludes spreads, fees, publisher exits, intraminute sequencing and changes in historical listing eligibility. Results describe this limited sample. They do not estimate the three strategies’ profitability.
 
 **Symbol safety.** Automatic paper entries require the exact Bybit USDT spot instrument, active status and public margin eligibility. The engine rechecks the pair, base and quote at entry. Unknown market, mismatched venue metadata, ambiguous characters, extra symbols, invalid exits and stale market data block entries. There is no nearest-name matching or substitution of a scaled token. The explicit manual names Bitcoin and Ethereum resolve to BTC and ETH. The /draft command also checks the requested asset, amount and ordered percentages against the owner's text. A typo that itself spells a real, different ticker or two projects sharing a ticker can still fool a ticker-only check. Never use these tests as authorization for real money.
+
+### Channel actions and signal records (#48)
+
+Open **Channels → Add channel** and reply with part of the name, a public Telegram URL, a username or a numeric channel ID. Pick a joined broadcast channel. The monitor resolves the selected ID again before offering the confirmation. Tracked matches go directly to their controls. Use a narrower search if more than twelve results match. A private invite link cannot join a channel for you.
+
+Green Enabled and white Disabled refer to permission for future paper entries. Monitoring continues while disabled. Global pause, source filters, caption sharing, the free daily allowance and paper risk limits still apply. Choose a channel to see its signals, results, verification, backtest or pause and removal controls. **Positions** provides a sell preview on each manual holding. Confirm the full sale separately.
+
+**Signals** starts with live records. History opens a separate paginated view. Tap the post number to distinguish the initial parser observation from Hermes verification and the final entry decision. Ask about the latest signal using one channel name or C code to retrieve a local timeline without sending that history to the model.
