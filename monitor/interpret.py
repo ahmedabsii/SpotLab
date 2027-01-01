@@ -13,7 +13,7 @@ import tickets
 from instrument import unsafe
 from paper import policy
 from review import filtered
-from signals import NUM
+from signals import LEV_RANGE, NUM, signal_limit
 from summary import paused
 from templates import eligible, fresh_forward, generic, recognize
 
@@ -26,11 +26,164 @@ def distinct(pairs):
     return dict(pairs)
 
 
+def evidence(body):
+    """Independently ground unfamiliar model proposals in labeled fields, for review only."""
+    if unsafe(body) or re.search(
+        r"(?i)\b(?:HIT|REACHED|CLOSED|FILLED|UPDATE|CANCEL(?:LED)?|RECAP|MOVE +(?:THE +)?(?:SL|STOP)|FUTURES?|PERP(?:ETUAL)?|IGNORE|INSTRUCTIONS?|ANALYSIS|AVOID|NEVER|NOT|WAIT|UNLESS|IF)\b",
+        body,
+    ):
+        return None
+    text = body.upper().translate(str.maketrans("–—−×", "---X"))
+    targets = []
+    base = side = stop = entry = lev = ref = None
+    in_list = False
+    for raw in text.splitlines():
+        line = " ".join(raw.split()).lstrip("📌📊🟢🔴🎯📈💥❌👉🔥⭐✔️🔖➖⚠ ")
+        if stop and (
+            line == "📣"
+            or re.fullmatch(
+                r"USE ONLY [0-9]+(?:\.[0-9]+)?% *MARGIN OF YOUR TOTAL PORTFOLIO[❤️😘😇 ]*",
+                line,
+            )
+        ):
+            continue
+        if not line:
+            continue
+        if stop and re.fullmatch(r"- *@[A-Z0-9_]+✅?", line):
+            continue
+        if line == "🔼 TAKE PROFIT TARGETS" and not targets:
+            continue
+        if in_list:
+            numbered = re.fullmatch(rf"([1-9])️?⃣ *({NUM})", line)
+            marker = re.fullmatch(rf"(?:🚩|[🥇🥈🥉]) *({NUM})", line)
+            if numbered:
+                if int(numbered[1]) != len(targets) + 1:
+                    return
+                targets.append(Decimal(numbered[2]))
+                continue
+            if marker:
+                if line[0] != "🚩" and "🥇🥈🥉".index(line[0]) != len(targets):
+                    return
+                targets.append(Decimal(marker[1]))
+                continue
+            if not targets:
+                return
+            in_list = False
+        if m := re.fullmatch(r"([A-Z0-9]{2,16})/USDT +- +(LONG|SHORT) SIGNAL", line):
+            if base or side:
+                return
+            base, side = m.groups()
+        elif m := re.fullmatch(
+            r"➕?#([A-Z0-9]{2,16})(?: +|_|/)USDT *[|]? *(LONG|SHORT) *[🔼🔽]*", line
+        ):
+            if base or side:
+                return
+            base, side = m.groups()
+        elif re.fullmatch(r"(?:TAKE PROFIT|🪙 *TARGETS) *:?", line):
+            if targets:
+                return
+            in_list = True
+        elif m := re.fullmatch(
+            rf"⌛LEVERAGE *: *({LEV_RANGE})X TO ({LEV_RANGE})X", line
+        ):
+            if lev:
+                return
+            lev = m[1] + "-" + m[2]
+        elif m := re.fullmatch(rf"ENTRY *\(({NUM})\) *\(({NUM})\)", line):
+            if entry:
+                return
+            entry = sorted(map(Decimal, m.groups()))
+        elif m := re.fullmatch(r"SIGNAL ID *: *#(B[0-9]+)", line):
+            if ref:
+                return
+            ref = m[1]
+        elif m := re.fullmatch(
+            rf"(?:COIN|PAIR|SYMBOL) *:? *#?([A-Z0-9]{{2,16}})/?USDT(?: *\(({LEV_RANGE})X\))?",
+            line,
+        ):
+            if base or (lev and m[2]):
+                return
+            base = m[1]
+            lev = m[2] or lev
+        elif m := re.fullmatch(
+            r"(?:DIRECTION|POSITION|SIDE) *: *(LONG|SHORT)(?: *\| *TYPE *: *(?:SWING|SCALP|INTRADAY))?",
+            line,
+        ):
+            if side:
+                return
+            side = m[1]
+        elif m := re.fullmatch(rf"LEVERAGE *: *(?:CROSS )?({LEV_RANGE})X", line):
+            if lev:
+                return
+            lev = m[1]
+        elif m := re.fullmatch(
+            rf"(?:ENTRY(?: RANGE| ZONE| PRICE| TARGETS)?|ENTRIES|TAKE ENTRIES) *[:=] *\$?({NUM})\$?(?: *- *\$?({NUM})\$?)?",
+            line,
+        ):
+            if entry:
+                return
+            entry = sorted(map(Decimal, (m[1], m[2] or m[1])))
+        elif m := re.fullmatch(rf"(?:SL|STOP[ -]?LOSS) *[:=] *\$?({NUM})\$?", line):
+            if stop is not None:
+                return
+            stop = Decimal(m[1])
+        elif m := re.fullmatch(
+            rf"(?:TARGETS|TAKE PROFITS?|TPS) *[:=] *[🎯️ ]*({NUM}(?:(?: *- *|, +){NUM}){{0,11}})\$?",
+            line,
+        ):
+            if targets:
+                return
+            targets = list(map(Decimal, re.findall(NUM, m[1])))
+        elif m := re.fullmatch(
+            rf"(?:TARGET|TP) *([1-9][0-9]?) *[:=-] *\$?({NUM})", line
+        ):
+            if int(m[1]) != len(targets) + 1:
+                return
+            targets.append(Decimal(m[2]))
+        elif (
+            ref
+            and stop
+            and base
+            and entry
+            and targets
+            and side
+            and not re.search(
+                r"[#$]|/USDT|\b(?:LONG|SHORT|SL|STOP|TARGETS?|ENTRY|ENTRIES|LEVERAGE|TP[0-9]*)\b",
+                line,
+            )
+        ):
+            continue
+        else:
+            return
+    if (
+        not (base and side and stop and entry and targets and len(targets) <= 12)
+        or base.endswith("USDT")
+        or base.isdigit()
+    ):
+        return
+    fields = [
+        base + "/USDT " + side,
+        f"ENTRY: {entry[0]:f} - {entry[1]:f}",
+        f"SL: {stop:f}",
+    ]
+    fields.extend(f"TP{i}: {n:f}" for i, n in enumerate(targets, 1))
+    setup = generic(fields)
+    if setup:
+        return replace(
+            setup, reference=ref or "", leverage=signal_limit(lev) if lev else 1
+        )
+
+
 def flexible(m):
     """Rebuild independently labeled facts for a single owner-reviewed ticket."""
     body = m.raw_text or ""
+    # A full-line keycap is a list index, never part of a ticker or price.
+    body = re.sub(rf"(?m)^([1-9])️?⃣ *({NUM})[ \t]*$", r"\1️⃣ \2", body)
     if not eligible(m) or len(body) > 1500 or unsafe(body):
         return None
+    grounded = evidence(body)
+    if grounded:
+        return grounded
     text = body.upper().translate(str.maketrans("–—−", "---"))
     if not re.search(r"\b[A-Z0-9]{2,15}/USDT\b", text):
         return None
@@ -255,6 +408,17 @@ class Jobs:
         if status != "invalid":
             kind = json.loads(answer)["kind"]
         journal.event(self.pipe.db, src, m.id, "Hermes", kind)
+        if status in ("unverified", "mismatch", "incomplete"):
+            why = tickets.extract(m.raw_text or "")[0]
+            if re.search(
+                r"(?i)\b(?:SL|STOP[ -]?LOSS) *: *(?:ABOVE|BELOW|OVER|UNDER)\b",
+                m.raw_text or "",
+            ):
+                why = "Publisher gave a relative stop without an exact exit price"
+            if why and why != "ticket":
+                journal.event(
+                    self.pipe.db, src, m.id, "Field check", tickets.display(why)
+                )
 
         cfg = policy(self.pipe.db)
         selected = int(cfg["mode"][-1])
@@ -269,7 +433,11 @@ class Jobs:
         ):
             s = known[1] if known else flexible(m)
             target = min(selected, len(s.targets))
-            note = "Unfamiliar wording. " if not known else ""
+            note = (
+                "Check the wording and sizing. Publisher allocation is not applied. "
+                if not known
+                else ""
+            )
             if m.fwd_from:
                 note = "Forwarded signal · check the original before approving. " + note
             if target != selected:

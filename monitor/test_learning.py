@@ -93,6 +93,50 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
 
     answer = '{"v":1,"kind":"trade","base":"BTC","side":"LONG","entry":["100"],"stop":"95","targets":["105"]}'
 
+    async def test_position_ticket(self):
+        import json
+
+        from interpret import verify
+        from tickets import page
+
+        body = "Coin #BTC/USDT\n\nPosition: LONG \nLeverage:\xa0 Cross 20×\nEntries:\xa0 101 - 99\nTargets: 🎯 105, 110, 120\nStop Loss: 95"
+        answer = json.dumps(
+            dict(
+                v=1,
+                kind="trade",
+                base="BTC",
+                side="LONG",
+                entry=["101", "99"],
+                stop="95",
+                targets=["105", "110", "120"],
+            )
+        )
+        self.assertEqual(
+            verify(msg(body + "\n📌 Premium 👉@example_channel✅"), answer), "verified"
+        )
+        self.assertIsNone(
+            recognize(msg(body + "\n📌 Premium 👉@example_channel✅ WAIT"))
+        )
+        self.assertEqual(self.emit(body, 30)[2], "monitor_only")
+        self.assertFalse(self.p.jobs.pending)
+        self.assertIn("Monitoring only", page(self.db, "C1")["message"])
+        await self.enable()
+        self.assertEqual(self.emit(body, 31)[2], "awaiting_hermes")
+        key = self.p.jobs.claim("all")["key"]
+        self.assertEqual(self.p.jobs.finish(key, answer)["status"], "verified")
+        self.assertIn("BTCUSDT", self.p.paper.active)
+        self.assertEqual(self.p.jobs.finish(key, answer), {})
+        self.assertEqual(verify(msg(body), answer.replace("110", "112")), "mismatch")
+        for bad in (
+            body + "\nTP1 hit",
+            body.replace("BTC", "B🎯TC"),
+            body.replace("95", ""),
+            body.replace("105, 110", "105,110"),
+            body.replace("105", "90"),
+            body + "\nif confirmed",
+        ):
+            self.assertIsNone(recognize(msg(bad)), bad)
+
     async def test_approval(self):
         self.assertEqual(self.emit(F, 12)[2], "monitor_only")
         self.assertFalse(self.p.jobs.pending)
@@ -209,6 +253,17 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.p.jobs.pending)
         self.assertEqual(self.emit(F, 15)[2], "monitor_only")
         self.assertFalse(self.p.paper.active)
+
+    async def test_skip_ambiguous_exit(self):
+        from tickets import page
+
+        await self.enable()
+        result = self.emit(
+            "#BTC LONG\nEntry: 100\nTargets: 110 - 115\nSL: Below 90", 85
+        )
+        self.assertEqual(result[2], "relative_stop")
+        self.assertFalse(self.p.jobs.pending)
+        self.assertIn("No exact stop", page(self.db, "C1")["message"])
 
     async def test_unfamiliar(self):
         await self.enable()

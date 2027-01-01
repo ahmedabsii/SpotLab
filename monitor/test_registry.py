@@ -81,6 +81,11 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     async def test_filter_survives_restart(self):
         finder = await self.reg.handle(dict(owner=11, op="findchannel", arg="TestRoom"))
         self.assertIn("TestRoom", finder["message"])
+        link = await self.reg.handle(
+            dict(owner=11, op="findchannel", arg="https://t.me/TestRoom")
+        )
+        self.assertEqual(finder["matches"], link["matches"])
+        self.assertIsNone(link["matches"][0]["code"])
         self.assertNotIn("unrelated", finder["message"])
         peer = -1009999999999
         event, cb = self.client.handlers[0]

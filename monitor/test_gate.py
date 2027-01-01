@@ -109,7 +109,9 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         self.tick("100")
         self.assertFalse(self.p.waiting)
         self.assertFalse(self.p.paper.active)
-        self.assertIn("crossed_exit", tickets.trace(self.db, "C1 101"))
+        self.assertIn(
+            "Stop or TP1 reached before entry", tickets.trace(self.db, "C1 101")
+        )
 
     async def test_cancel_on_edit(self):
         self.queue()
@@ -129,7 +131,7 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         self.queue()
         new = Pipeline(self.db)
         self.assertFalse(new.waiting)
-        self.assertIn("restart_cancelled", tickets.trace(self.db, "C1 101"))
+        self.assertIn("Restart cancelled watch", tickets.trace(self.db, "C1 101"))
 
     def test_rule(self):
         for side, stop, tp in [("LONG", "0.024", "0.027"), ("SHORT", "0.027", "0.024")]:
@@ -169,11 +171,12 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
             )
         ids = []
         for i in range(1, 4):
-            page = tickets.page(self.db, f"C1 {i}")
+            self.assertNotIn("ids", tickets.page(self.db, "C1"))
+            page = tickets.page(self.db, f"history C1 {i}")
             ids += page["ids"]
             self.assertEqual(page["pages"], 3)
         self.assertEqual(ids, list(range(12, 0, -1)))
-        self.assertNotIn("page", tickets.page(self.db, "C1 4"))
+        self.assertNotIn("page", tickets.page(self.db, "history C1 4"))
 
     def test_candle_order(self):
         with patch(

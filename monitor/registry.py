@@ -158,19 +158,38 @@ class Registry:
             return {"message": self.apply(enable, peer, title)}
         if op == "findchannel":
             matches = []
+            needle = (
+                re.sub(r"^(?:https?://)?t\.me/", "", arg, flags=re.I)
+                .strip("/")
+                .lstrip("@")
+                .casefold()
+            )
+            codes = dict(
+                self.db.execute("SELECT peer,code FROM tracked WHERE active=1")
+            )
             async for peer, title, username in self.joined():
-                if arg.casefold() in f"{title} @{username}".casefold():
-                    extra = f" @{username}" if username else ""
+                if (
+                    not needle
+                    or needle in title.casefold()
+                    or needle in username.casefold()
+                    or needle == str(peer)
+                ):
                     matches.append(
-                        f"{title}{extra} · {peer}"
-                        + (" · tracked" if peer in self.active else "")
+                        dict(
+                            peer=str(peer),
+                            title=title,
+                            username=username,
+                            code=codes.get(peer),
+                        )
                     )
                     if len(matches) == 12:
                         break
             return {
-                "message": "Joined broadcast channels · first 12 matches\n"
-                + "\n".join(matches or ["No matching channel."])
-                + "\nUse /addchannel followed by the numeric ID or @username. Narrow with /findchannel name."
+                "matches": matches,
+                "message": "Joined channels · choose one to review\n"
+                + "\n".join(x["title"] for x in matches)
+                if matches
+                else "No joined channel matched. Join it in Telegram or try a shorter name.",
             }
         if op not in ("addchannel", "removechannel"):
             raise ValueError()

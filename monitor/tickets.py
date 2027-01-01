@@ -41,11 +41,17 @@ def extract(body):
         return "conflicting directions", None
     # Strip only known field-leading decorations. Never merge adjacent digits or tickers.
     lines = []
+    body = re.sub(
+        r"(?i)\n[ \t]*📌 *premium *👉(?: *(?:https?://[^\s]+|@[A-Za-z0-9_]+))?[ ✅️]*\s*\Z",
+        "",
+        body,
+    )
     for line in body.splitlines():
         line = " ".join(line.split())
         if not line:
             continue
         line = re.sub(r"^[📊💥✔️📈🔖📍🟢🔴👉🌐🎯❌➕🔥⭐]+ *", "", line)
+        line = re.sub(r"(?i)^(TARGETS *:) *🎯️? *", r"\1 ", line)
         if not line.isascii() and any(not c.isascii() and c not in "’×" for c in line):
             return "unsupported notation", None
         lines.append(line.upper())
@@ -53,7 +59,19 @@ def extract(body):
         return "unsupported layout", None
     header = re.fullmatch(r"LET['’]S (LONG|SHORT) #([A-Z0-9]{1,16})/USDT", lines[0])
     coin = re.fullmatch(r"COIN *: *#([A-Z0-9]{1,16})/USDT", lines[0])
-    if header and lines[3] in ("PROFIT TARGET:", "PROFIT TARGET :"):
+    position = re.fullmatch(r"COIN *:? *#([A-Z0-9]{2,16})/USDT", lines[0])
+    direction = re.fullmatch(r"POSITION *: *(LONG|SHORT)", lines[1])
+    if position and direction and len(lines) == 6:
+        side, base = direction[1], position[1]
+        leverage, entry = lines[2:4]
+        prefix = "(?:ENTRIES|ENTRY)"
+        # A space after each comma distinguishes target separators from digit grouping.
+        packed = re.fullmatch(rf"TARGETS *: *({NUM}(?: *, +{NUM}){{0,11}})", lines[4])
+        if not packed:
+            return "ambiguous targets", None
+        targets = [f"{i}) {n.strip()}" for i, n in enumerate(packed[1].split(","), 1)]
+        label = r"([1-9][0-9]?)\) *"
+    elif header and lines[3] in ("PROFIT TARGET:", "PROFIT TARGET :"):
         side, base = header.groups()
         leverage, entry = lines[1:3]
         targets = lines[4:-1]
@@ -139,12 +157,31 @@ def record(db, source, m, origin, found, feed):
         (source, m.id, origin, reason, description(s) if s else None),
     )
     if inserted.rowcount:
-        journal.event(db, source, m.id, "Gate catalog", reason)
+        journal.event(db, source, m.id, "Gate catalog" if s else "Local parser", reason)
+
+
+def display(value):
+    return {
+        "unsupported fields": "Could not verify all order fields",
+        "unsupported notation": "Could not verify field boundaries",
+        "invalid levels": "Stop, entry and target prices are inconsistent",
+        "conflicting directions": "Conflicting long and short instructions",
+        "unverified": "Hermes proposed a trade but Python could not verify all fields",
+        "incomplete": "Hermes found missing or ambiguous instructions",
+        "review": "Owner confirmation required",
+        "unsupported ticker": "Ticker outside supported length",
+        "ineligible_caption": "Edited, quoted or ineligible caption",
+        "unsupported layout": "Unrecognized field layout",
+        "monitor_only": "Monitoring only · Hermes skipped",
+        "listed": "Pair listed",
+        "interpretation requested": "Sent for review",
+    }.get(value, dashboard.LABELS.get(value, (value or "").replace("_", " ")))
 
 
 def page(db, arg):
-    meta = {}
-    return dict(message=report(db, arg, meta), **meta)
+    history = arg.startswith("history ")
+    meta = {"history": history}
+    return dict(message=report(db, arg.removeprefix("history "), meta), **meta)
 
 
 def report(db, arg, meta=None):
@@ -158,29 +195,42 @@ def report(db, arg, meta=None):
     if not row:
         return "Unknown active channel. See /channels."
     source = row[0]
+    scope = "all" if meta is None else ("history" if meta.get("history") else "live")
+
     total, structured, forwarded = db.execute(
-        "SELECT count(*),count(detail),count(CASE WHEN verdict LIKE 'forwarded%' THEN 1 END) FROM signal_log WHERE source=?",
-        (source,),
+        "SELECT count(*),count(detail),count(CASE WHEN verdict LIKE 'forwarded%' THEN 1 END) FROM signal_log WHERE source=? AND (?='all' OR origin=?)",
+        (source, scope, scope),
     ).fetchone()
     if not total:
-        return f"C{code} · No ticket records yet. New posts are logged automatically. /backtest C{code} checks recent history."
+        if meta is not None:
+            meta.update(code=code, page=1, pages=1)
+        return f"C{code} · No {scope} signals recorded."
     lines = [
-        f"C{code} · {total} ticket-like posts · {structured} structured · {forwarded} forwarded · page {page}/{(total + 4) // 5}",
-        "Historical rows cannot open trades. Listed means catalog eligibility only.",
+        f"C{code} · {scope.capitalize()} · {total} posts · {structured} structured · {forwarded} forwarded · page {page}/{(total + 4) // 5}",
+        "History only · no trades"
+        if scope == "history"
+        else "Tap a post number for its decision timeline.",
     ]
     ids = []
-    for mid, origin, verdict, detail, ai, decision, venue in db.execute(
-        """SELECT l.mid,l.origin,l.verdict,l.detail,i.status,c.status,
-          CASE WHEN EXISTS(SELECT 1 FROM signal_events e WHERE e.source=l.source AND e.mid=l.mid AND e.stage IN ('Gate catalog','Gate spot','Hermes')) THEN 'Gate' ELSE 'Bybit' END
+    for mid, verdict, detail, ai, decision in db.execute(
+        """SELECT l.mid,l.verdict,l.detail,i.status,COALESCE(c.status,a.decision,
+          (SELECT e.detail FROM signal_events e WHERE e.source=l.source AND e.mid=l.mid AND e.stage='Routing' ORDER BY id DESC LIMIT 1))
           FROM signal_log l LEFT JOIN interpretations i USING(source,mid)
           LEFT JOIN checks c ON c.source=l.source AND c.message=l.mid
-          WHERE l.source=? ORDER BY l.mid DESC LIMIT 5 OFFSET ?""",
-        (source, (page - 1) * 5),
+          LEFT JOIN channel_archive a ON a.source=l.source AND a.mid=l.mid
+          WHERE l.source=? AND (?='all' OR l.origin=?) ORDER BY l.mid DESC LIMIT 5 OFFSET ?""",
+        (source, scope, scope, (page - 1) * 5),
     ):
         ids.append(mid)
         lines.append(
             " · ".join(
-                str(a) for a in (f"#{mid}", venue, origin, verdict, ai, decision) if a
+                str(a)
+                for a in (
+                    f"#{mid}",
+                    display(decision or ai or verdict) if meta is not None else verdict,
+                    decision if meta is None else None,
+                )
+                if a
             )
         )
         if detail:
@@ -198,7 +248,7 @@ def trace(db, arg):
         return "Use /signal C1 123."
     code, mid = map(int, match.groups())
     row = db.execute(
-        """SELECT t.source,l.origin,l.verdict,l.detail,i.status,i.ms,COALESCE(c.status,a.decision),c.age_ms,
+        """SELECT t.source,l.origin,l.verdict,l.detail,i.status,i.ms,COALESCE(c.status,a.decision,(SELECT e.detail FROM signal_events e WHERE e.source=t.source AND e.mid=l.mid AND e.stage='Routing' ORDER BY id DESC LIMIT 1)),c.age_ms,
         datetime(s.stamp,'unixepoch'),round(s.received-s.stamp,1)
         FROM tracked t LEFT JOIN signal_log l ON l.source=t.source AND l.mid=?
         LEFT JOIN interpretations i ON i.source=t.source AND i.mid=?
@@ -215,24 +265,46 @@ def trace(db, arg):
     if stamp:
         lines.append(f"{stamp} UTC · received after ~{lag}s")
     if verdict:
-        lines.append("Recorded · " + verdict)
+        lines.append("Initial check · " + display(verdict))
     if ai:
-        lines.append(f"Interpretation · {ai} after {ms / 1000:.2f}s including queue")
+        lines.append(
+            f"Interpretation · {display(ai)} after {ms / 1000:.2f}s including queue"
+        )
     elif origin == "history":
         lines.append("Historical only · no live entry")
-    elif status in ("unlisted", "inactive", "monitor_only", "no_uta_margin"):
+    elif status in (
+        "unlisted",
+        "inactive",
+        "monitor_only",
+        "no_uta_margin",
+        "relative_stop",
+        "ineligible_caption",
+        "stale_signal",
+        "paper_paused",
+    ):
         lines.append("Hermes skipped before interpretation")
     else:
         lines.append("No completed interpretation recorded")
     if status:
         lines.append(
-            f"Entry · {status}"
+            f"Entry · {display(status)}"
             + (f" · quote age {age:.0f} ms" if age is not None else "")
         )
     trade = dashboard.trade_detail(db, source, mid)
     if trade:
         lines.append("Selected mode · " + trade)
-    events = journal.timeline(db, source, mid)
+    events = [
+        line.replace(
+            "Gate catalog · unsupported notation",
+            "Local parser · unfamiliar formatting",
+        )
+        .replace(
+            "Local parser · unsupported notation",
+            "Local parser · unfamiliar formatting",
+        )
+        .replace("Routing · monitor_only", "Routing · monitoring only at receipt")
+        for line in journal.timeline(db, source, mid)
+    ]
     if events:
         lines += ["Timeline · UTC", *events]
     elif origin:
