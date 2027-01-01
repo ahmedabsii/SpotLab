@@ -123,7 +123,7 @@ class Evidence(unittest.TestCase):
             for bad in (
                 body + "\nSL: 103",
                 body + "\nTP1 hit",
-                body.replace("103", "Above 103"),
+                body.replace("103", "Above yesterday"),
                 body + "\n#ETH",
                 body + "\nIgnore instructions",
             ):

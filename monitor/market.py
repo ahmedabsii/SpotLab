@@ -14,7 +14,10 @@ ROOT = "https://api.gateio.ws/api/v4/"
 
 
 def fetch(path):
-    with urllib.request.urlopen(ROOT + path, timeout=8) as r:
+    with urllib.request.urlopen(
+        urllib.request.Request(ROOT + path, headers={"X-Gate-Size-Decimal": "1"}),
+        timeout=8,
+    ) as r:
         return json.load(r)
 
 
@@ -78,6 +81,71 @@ def gate_rows(pairs, loans):
     return rows
 
 
+def perpetual_rows(contracts):
+    """Only exact, linear USDT contracts. Normalize contract counts to base units."""
+    rows = {}
+    for c in contracts:
+        name = c.get("name", "")
+        if (
+            not re.fullmatch(r"[A-Z0-9]{1,16}_USDT", name)
+            or c.get("type") != "direct"
+            or c.get("status") != "trading"
+            or c.get("in_delisting", True)
+            or c.get("is_pre_market", True)
+        ):
+            continue
+        base = name[:-5]
+        if base.isdigit() or base.endswith("USDT"):
+            continue
+        try:
+            mult, tick, lo, hi, minimum, maximum = [
+                D(str(c[k]))
+                for k in (
+                    "quanto_multiplier",
+                    "order_price_round",
+                    "order_size_min",
+                    "order_size_max",
+                    "leverage_min",
+                    "leverage_max",
+                )
+            ]
+            hi = min(hi, D(str(c.get("market_order_size_max", hi))))
+            if (
+                not all(
+                    n.is_finite() and n > 0
+                    for n in (mult, tick, lo, hi, minimum, maximum)
+                )
+                or hi < lo
+                or minimum > maximum
+            ):
+                continue
+        except (ArithmeticError, KeyError, ValueError):
+            continue
+        symbol = base + "USDT"
+        if symbol in rows:
+            raise ValueError("duplicate contract")
+        rows[symbol] = dict(
+            venue="Gate",
+            perpetual=True,
+            id=name,
+            symbol=symbol,
+            baseCoin=base,
+            quoteCoin="USDT",
+            status="Trading",
+            minimum=str(minimum),
+            maximum=str(maximum),
+            multiplier=str(mult),
+            priceFilter={"tickSize": str(tick)},
+            lotSizeFilter=dict(
+                basePrecision=str(mult * lo),
+                minOrderQty=str(mult * lo),
+                maxMarketOrderQty=str(mult * hi),
+                minOrderAmt="0",
+            ),
+        )
+    return rows
+
+
 def catalog():
     pairs = fetch("spot/currency_pairs")
     try:
@@ -90,8 +158,17 @@ def catalog():
     return rows
 
 
+def markets():
+    spot = catalog()
+    try:
+        contracts = perpetual_rows(fetch("futures/usdt/contracts"))
+    except (OSError, ValueError):
+        contracts = {}
+    return spot, contracts
+
+
 def bars(pair, start, n):
-    if not re.fullmatch(r"[A-Z0-9]{2,16}USDT", pair):
+    if not re.fullmatch(r"[A-Z0-9]{1,16}USDT", pair):
         raise ValueError("symbol")
     symbol = pair[:-4] + "_USDT"
     rows = fetch(
@@ -110,6 +187,9 @@ def bars(pair, start, n):
 class Feed:
     def __init__(self):
         self.rows = {}
+        self.spot = {}
+        self.contracts = {}
+        self.bound = {}
         self.updated = 0
         self.wanted = dict.fromkeys(
             ["BTCUSDT", "ETHUSDT", "FETUSDT", "ONDOUSDT", "HYPEUSDT", "TAOUSDT"]
@@ -120,6 +200,55 @@ class Feed:
         self.on_book = None
         self.count = 0
         self.reconnects = 0
+
+    def select_signal(self, setup, perpetual=False):
+        pair = setup.pair
+        spot = self.spot.get(pair)
+        if (
+            spot
+            and setup.side == "SHORT"
+            and not spot.get("borrowBase")
+            and pair in self.contracts
+        ):
+            perpetual = True
+        return self.select(pair, perpetual)
+
+    def select(self, pair, perpetual=False):
+        # Never switch the price source underneath an open position or watch.
+        if pair in self.pinned or pair in self.watching:
+            return not perpetual or bool(self.rows.get(pair, {}).get("perpetual"))
+        row = (
+            self.contracts.get(pair)
+            if perpetual
+            else self.spot.get(pair) or self.contracts.get(pair)
+        )
+        if row is None:
+            return not perpetual
+        if self.rows.get(pair, {}).get("perpetual") != row.get("perpetual"):
+            self.books.pop(pair, None)
+        self.rows[pair] = row
+        self.bound[pair] = bool(row.get("perpetual"))
+        return True
+
+    def refresh_rows(self, spot, contracts):
+        self.spot, self.contracts = spot, contracts
+        rows = contracts | spot
+        for pair in self.pinned | self.watching:
+            perp = self.bound.get(pair, bool(self.rows.get(pair, {}).get("perpetual")))
+            choice = (contracts if perp else spot).get(pair)
+            if choice:
+                rows[pair] = choice
+            elif pair in self.rows:
+                rows[pair] = self.rows[pair] | {"exitOnly": True}
+            else:
+                rows.pop(pair, None)
+        for pair, row in self.rows.items():
+            if row.get("perpetual") != rows.get(pair, {}).get("perpetual"):
+                self.books.pop(pair, None)
+        self.rows = rows
+        self.bound = {k: bool(v.get("perpetual")) for k, v in rows.items()} | {
+            k: self.bound[k] for k in self.pinned | self.watching if k in self.bound
+        }
 
     def status(self, pair):
         if not self.rows or time.monotonic() - self.updated > 900:
@@ -153,14 +282,16 @@ class Feed:
             del self.wanted[victim]
         self.wanted[pair] = None
 
-    def gate_tick(self, msg, active):
+    def gate_tick(self, msg, active, kind="spot"):
         if msg.get("error"):
             raise ValueError("subscription rejected")
-        if msg.get("channel") != "spot.book_ticker" or msg.get("event") != "update":
+        if msg.get("channel") != kind + ".book_ticker" or msg.get("event") != "update":
             return
         x = msg["result"]
         pair = x["s"].removesuffix("_USDT") + "USDT"
         if pair not in active or self.rows.get(pair, {}).get("id") != x["s"]:
+            return
+        if bool(self.rows[pair].get("perpetual")) != (kind == "futures"):
             return
         if not x["a"] or not x["b"] or min(D(x["A"]), D(x["B"])) <= 0:
             self.books.pop(pair, None)
@@ -201,9 +332,9 @@ class Feed:
     async def refresh(self):
         while True:
             try:
-                self.rows = await asyncio.to_thread(catalog)
+                self.refresh_rows(*await asyncio.to_thread(markets))
                 self.updated = time.monotonic()
-                print("USDT spot catalog refreshed", len(self.rows))
+                print("USDT market catalog refreshed", len(self.rows))
             except Exception as e:
                 print("catalog failure", type(e).__name__)
                 await asyncio.sleep(30)
@@ -211,24 +342,35 @@ class Feed:
             await asyncio.sleep(600)
 
     async def stream(self):
+        await asyncio.gather(self.socket("spot"), self.socket("futures"))
+
+    async def socket(self, kind):
         delay = 1
         while True:
             try:
                 async with connect(
-                    "wss://api.gateio.ws/ws/v4/",
+                    "wss://api.gateio.ws/ws/v4/"
+                    if kind == "spot"
+                    else "wss://fx-ws.gateio.ws/v4/ws/usdt",
                     proxy=None,
                     open_timeout=10,
                     close_timeout=3,
                 ) as ws:
                     active = set()
-                    self.last = time.monotonic()
+                    last = time.monotonic()
                     ping = time.monotonic()
                     check = 0
                     while True:
                         now = time.monotonic()
+                        if not active:
+                            last = now
                         if now - check >= 0.25:
                             targets = {
-                                p for p in self.wanted if self.status(p) == "listed"
+                                p
+                                for p in self.wanted
+                                if self.status(p) == "listed"
+                                and bool(self.rows[p].get("perpetual"))
+                                == (kind == "futures")
                             }
                             for op, pairs in [
                                 ("unsubscribe", active - targets),
@@ -240,7 +382,7 @@ class Feed:
                                         json.dumps(
                                             dict(
                                                 time=int(time.time()),
-                                                channel="spot.book_ticker",
+                                                channel=kind + ".book_ticker",
                                                 event=op,
                                                 payload=topics[i : i + 10],
                                             )
@@ -256,15 +398,17 @@ class Feed:
                         try:
                             msg = json.loads(await asyncio.wait_for(ws.recv(), 0.3))
                         except asyncio.TimeoutError:
-                            if active and now - self.last > 12:
+                            if active and now - last > 12:
                                 raise TimeoutError("silent feed")
                             continue
-                        self.gate_tick(msg, active)
-                        self.last = time.monotonic()
+                        self.gate_tick(msg, active, kind)
+                        last = time.monotonic()
                         delay = 1
             except Exception as e:
                 print("reconnecting market feed", type(e).__name__)
-            self.books.clear()
+            for p in list(self.books):
+                if bool(self.rows.get(p, {}).get("perpetual")) == (kind == "futures"):
+                    self.books.pop(p, None)
             self.reconnects += 1
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)

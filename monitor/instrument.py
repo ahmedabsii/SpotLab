@@ -14,7 +14,10 @@ def unsafe(body):
     return bool(
         re.search(
             r"[A-Za-z0-9][^\x00-\x7f]+[A-Za-z0-9]",
-            body.replace("–", "-").replace("—", "-").replace("−", "-"),
+            body.replace("\xa0", " ")
+            .replace("–", "-")
+            .replace("—", "-")
+            .replace("−", "-"),
         )
     )
 
@@ -22,7 +25,7 @@ def unsafe(body):
 def exact(pair, row):
     return (
         isinstance(pair, str)
-        and bool(re.fullmatch(r"[A-Z0-9]{2,16}USDT", pair))
+        and bool(re.fullmatch(r"[A-Z0-9]{1,16}USDT", pair))
         and not pair[:-4].endswith("USDT")
         and row.get("symbol") == pair
         and row.get("quoteCoin") == "USDT"

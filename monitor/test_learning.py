@@ -254,16 +254,17 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.emit(F, 15)[2], "monitor_only")
         self.assertFalse(self.p.paper.active)
 
-    async def test_skip_ambiguous_exit(self):
-        from tickets import page
-
+    async def test_numeric_boundary(self):
         await self.enable()
-        result = self.emit(
-            "#BTC LONG\nEntry: 100\nTargets: 110 - 115\nSL: Below 90", 85
+        self.p.feed.rows["BTCUSDT"]["priceFilter"] = {"tickSize": "0.01"}
+        self.emit("#BTC LONG\nEntry: 100\nTargets: 105\nSL: Below 95", 85)
+        job = self.p.jobs.claim("all")
+        self.assertEqual(
+            self.p.jobs.finish(job["key"], self.answer)["status"], "verified"
         )
-        self.assertEqual(result[2], "relative_stop")
-        self.assertFalse(self.p.jobs.pending)
-        self.assertIn("No exact stop", page(self.db, "C1")["message"])
+        self.assertIn(
+            "94.99", self.db.execute("SELECT payload FROM trials LIMIT 1").fetchone()[0]
+        )
 
     async def test_unfamiliar(self):
         await self.enable()

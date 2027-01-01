@@ -158,6 +158,8 @@ class Paper:
     def enter(self, source, mid, s, book, row, now):
         if not protected(s, book):
             return "invalid_stop"
+        if row.get("exitOnly"):
+            return "instrument_changed"
         if not exact(s.pair, row):
             return "symbol_mismatch"
         if self.db.execute(
@@ -169,6 +171,10 @@ class Paper:
         if not 1 <= target <= min(3, len(s.targets)):
             return "missing_target"
         ceiling = min(int(cfg["leverage"][:-1]), s.leverage)
+        if row.get("perpetual"):
+            ceiling = min(ceiling, int(D(row["maximum"])))
+            if ceiling < D(row["minimum"]):
+                return "leverage_unavailable"
         slots = position_limit(self.db)
         live = {
             pair: json.loads(raw)
@@ -224,6 +230,7 @@ class Paper:
             )
             if (
                 row.get("venue") == "Gate"
+                and not row.get("perpetual")
                 and required_debt > 0
                 and not row.get("borrowQuote" if long else "borrowBase")
             ):
@@ -254,6 +261,10 @@ class Paper:
                     equity,
                 )
                 payload["venue"] = row.get("venue", "fixture")
+                payload["perpetual"] = bool(row.get("perpetual"))
+                if payload["perpetual"]:
+                    payload["rate"] = "0"
+                    payload["debt"] = "0"
                 payload["allocation"] = str(equity)
                 self.db.execute(
                     "INSERT INTO trials VALUES(?,?,?,?,?,NULL,?,?)",
@@ -266,7 +277,7 @@ class Paper:
                         source,
                         mid,
                         "Paper opened",
-                        f"{s.pair} · {s.side} · Gate spot\n"
+                        f"{s.pair} · {s.side} · Gate {'USDT perpetual' if payload['perpetual'] else 'spot'}\n"
                         f"Filled {qty:f} {s.pair[:-4]} at {entry:f} USDT\n"
                         f"TP{target} · {action} 100% at {s.targets[target - 1]:f} USDT\n"
                         f"Stop loss · {s.stop:f} USDT"

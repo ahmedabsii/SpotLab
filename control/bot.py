@@ -191,9 +191,9 @@ def respond(command, data):
         return "New paper entries enabled. All signal checks still apply."
     if command == "/status":
         pairs, books, updates, reconnects = data["market"]
-        return f"Paper entries globally {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open channel simulations\n{pairs} Gate spot USDT pairs · {books} fresh books\n{updates} updates · {reconnects} reconnects"
+        return f"Paper entries globally {'paused' if PAUSE.exists() else 'enabled'} · {len(data['open'])} open channel simulations\n{pairs} Gate USDT markets · {books} fresh books\n{updates} updates · {reconnects} reconnects"
     if command == "/open":
-        return "Gate spot · channel paper positions\n" + (
+        return "Gate · channel paper positions\n" + (
             "\n".join(data["open"]) or "No open channel positions."
         )
     if command in ("/results", "/performance"):

@@ -45,6 +45,10 @@ class Pipeline:
         dashboard.initialize(db)
         self.feed.pinned = self.paper.active
         self.feed.on_book = self.tick
+        for pair, raw in db.execute(
+            "SELECT pair,payload FROM trials WHERE closed IS NULL"
+        ):
+            self.feed.bound[pair] = bool(json.loads(raw).get("perpetual"))
         for pair in self.paper.active:
             self.feed.want(pair)
         self.tol = (
@@ -160,7 +164,9 @@ class Pipeline:
                 self.db,
                 source,
                 mid,
-                "Gate spot",
+                "Gate perpetual"
+                if self.feed.rows.get(setup.pair, {}).get("perpetual")
+                else "Gate spot",
                 message + quote,
                 status not in ("waiting_for_book", "monitor_only", "paper_opened"),
             )
@@ -343,11 +349,6 @@ class Pipeline:
                         reason = "stale_signal"
                     elif not caption(m):
                         reason = "ineligible_caption"
-                    elif re.search(
-                        r"(?im)^\s*(?:SL|STOP[ -]?LOSS) *: *(?:ABOVE|BELOW|OVER|UNDER)\b",
-                        m.raw_text or "",
-                    ):
-                        reason = "relative_stop"
                     if reason:
                         journal.event(self.db, source, m.id, "Routing", reason)
                         return reason, None, reason
@@ -380,6 +381,7 @@ class Pipeline:
                     (label, None, None) if not s else ("template_review", s.pair, None)
                 )
             _, s = found
+            self.feed.select(s.pair)
             status = self.feed.status(s.pair)
             if status != "listed":
                 self.save(source, m.id, s, status, None)

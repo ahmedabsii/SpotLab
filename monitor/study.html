@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpotLab · Channel replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#162e30;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1250px,94%);margin:auto}header{background:#113437;color:#fafff7;padding:28px 0 33px}
+h1{font-size:clamp(30px,4vw,50px);letter-spacing:-.05em;line-height:1.1;margin:24px 0 10px}h2{font-size:22px;letter-spacing:-.035em;margin:0}
+header p{color:#c0d4d1;margin:0}small,th,.tag{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.07em;text-transform:uppercase}
+.tag{color:#a5edbc}.flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:22px 0}
+select,input,button{border:1px solid #cbd7d1;border-radius:7px;background:white;color:inherit;padding:9px 12px;font:inherit;max-width:100%}button,select,summary,label{cursor:pointer}button:hover,select:hover{border-color:#098665}button{font-weight:600}
+#stats{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:#d9e1dd;border:1px solid #d9e1dd;border-radius:12px;overflow:hidden;margin-bottom:30px}
+#stats div{background:white;padding:18px}b.big{display:block;font-size:34px;letter-spacing:-.04em}small,.muted,details{color:#516761}
+.wrap{overflow:auto;margin:13px 0;border-radius:10px;border:1px solid #dce3dc;background:white}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;white-space:nowrap}td,th{padding:13px 12px;border-bottom:1px solid #e6ece6}
+th{background:#e8ede7;color:#445e59}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:white;z-index:1}th:first-child,tfoot td:first-child,tfoot{background:#e8ede7}tfoot{font-weight:700}
+.win,.TP{color:#087453;font-weight:700}.loss,.SL{color:#b3482c;font-weight:700}
+.bar{display:flex;min-width:112px;height:8px;border-radius:6px;overflow:hidden;background:#e4e8e4}.bar i{background:#128562}.bar i+i{background:#d66a47}.bar i+i+i{background:#dbb267}
+a,.link{color:#0a6860;text-decoration:underline;text-underline-offset:3px}.link{border:0;padding:0;font-size:14px;text-align:left;white-space:normal;max-width:218px}
+details{margin:18px 0 32px;max-width:940px}summary{font-weight:600;color:#164d48}
+#log{max-height:610px}#log th{position:sticky;top:0;z-index:2}#log th:first-child{z-index:3}#log td{font-size:13px}
+footer{padding:20px 0 45px;font-size:13px}p{margin:8px 0}.muted{font-size:14px}
+@media(max-width:740px){#stats{grid-template-columns:1fr 1fr}#stats div{padding:12px}#stats div:first-child{grid-column:span 2}td,th{padding:11px 8px}.link{max-width:120px}#log td:first-child{max-width:110px;white-space:normal}}
+</style>
+<header><div><div class="flex"><strong>◩ &nbsp; SpotLab</strong><span class="tag">Paper study &nbsp; / &nbsp; Gate USDT</span></div>
+<h1>Channel performance</h1><p id="range"></p></div></header>
+<main><div class="filters"><select aria-label="Market" id="venue"><option value="">All markets</option><option value="spot">Spot</option><option value="perp">USDT perpetual</option></select>
+<select aria-label="Exit mode" id="mode"><option value="0">TP1 exit</option><option value="1">TP2 exit</option><option value="2">TP3 exit</option></select>
+<label><input type="checkbox" id="strict"> Exclude edits, replies, late forwards, flagged text and archive-only markets</label></div>
+<div id="stats"></div><div class="flex"><h2>Compare channels</h2><small id="key"></small></div>
+<p class="muted">Each target is a separate full exit against the original stop. The same entry can win at TP1 and lose at TP3. Select a channel to inspect its signals.</p>
+<div class="wrap"><table id="summary"></table></div><p class="muted" id="miss"></p>
+<details><summary>How to read the results and what could bias them</summary>
+<p>Posts include media. Setups are captions the Python verifier could reconstruct with a symbol, direction, entry, ordered targets and protective stop. Blank channels have no accessible posts or no complete setups in this window. We did not ask Hermes to classify the archive. Recognition accuracy and live fill rates cannot be inferred from this study.</p>
+<p>The full view uses saved captions at their channel posting times. Edits can introduce hindsight. Forwards use the monitored channel’s timestamp. The checkbox removes edits, replies, forwards delayed over 120 seconds, unsafe formatting and markets found only in the archive. A fresh forward still requires live approval. Each channel is evaluated independently. Filters change setup counts, while posts show full channel volume.</p>
+<p>We used Gate spot trades and USDT perpetual one-minute candles, plus one-minute candles for the final partial day. We preferred the exact spot pair and used exact perpetuals for missing spot listings or archives and certain shorts without spot borrowing. Current listing and loan metadata may differ from historical availability. Archive-only rows show price movement without confirming tradability. No ticker aliases.</p>
+<p>Entry uses the first observed price after publication, then observations at least 30 seconds apart for five minutes. Candles use the next minute open. The entry range expands by up to 2% per side, capped at one third of the distance to the nearest exit. Stop or TP1 crossing first cancels the entry. A numeric below/above stop moves one price increment past the boundary when aligned.</p>
+<p>Green means target first, orange means stop first (failure), gold means 24 hours elapsed without either. Gray includes gaps, open trades, missing targets and unclear same-minute ordering. More than five minutes without observations interrupts scoring. A gap after a resolved target does not erase that result. Misses count setups without a simulated entry.</p>
+<p>Independent price paths omit spread, fees, funding, slippage, leverage returns, liquidation, actual borrowing, position limits, stepped stops, publisher interventions and model latency. These counts do not measure profit.</p></details>
+<section id="ledger"><div class="flex"><h2>Signal ledger <span class="muted" id="count"></span></h2><button id="csv">Export filtered CSV ↓</button></div>
+<div class="filters"><select id="channel" aria-label="Channel"></select><input id="search" aria-label="Exact ticker" placeholder="Exact ticker, e.g. O" size="17"><select id="outcome" aria-label="Outcome"><option value="">All outcomes</option></select></div>
+<div class="wrap" id="log"><table id="rows"></table></div></section>
+<footer class="muted">Private replay · All times UTC · Post links open in Telegram · <a href="https://www.gate.com/docs/developers/apiv4/en/">Gate public API</a></footer></main>
+<script type="application/json" id="data">STUDY_DATA</script>
+<script>
+const [meta,channels,data]=JSON.parse(document.getElementById('data').textContent), $=id=>document.getElementById(id), esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'), date=t=>new Date(t*1000).toISOString().slice(0,19).replace('T',' '), list=Object.values(channels)
+$('range').textContent=date(meta.start)+' – '+date(meta.end)+' UTC   ·   '+list.length+' channels   ·   '+list.reduce((a,c)=>a+c.total,0).toLocaleString('en')+' posts'
+$('channel').add(new Option('All channels',''))
+for(let c of list)$('channel').add(new Option(c.title,c.code))
+for(let v of ['Entered','Missed','TP','SL','24h','Data gap','No fill','Exit crossed','No market','Formatting','Ambiguous','Open','No TP','Duplicate','Leverage','Stop unclear'])$('outcome').add(new Option(v,v))
+const head=arr=>'<thead><tr>'+arr.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead>'
+let exported=[]
+function paint(){
+const m=+$('mode').value, mode='TP'+(m+1), rows=data.filter(r=>(!$('venue').value||r.market===$('venue').value)&&(!$('strict').checked||r.flags.every(f=>f==='Forward'))), entered=rows.filter(r=>r.result)
+const n=(rs,key,i=m)=>rs.filter(r=>r.result?.[i]===key).length
+$('stats').innerHTML=[['Setups',rows.length],['Entries',entered.length],[mode+' wins',n(rows,'TP'),'win'],['Stops · '+mode,n(rows,'SL'),'loss'],['No entry',rows.length-entered.length]].map(([s,v,c])=>'<div><small>'+s+'</small><b class="big '+(c||'')+'">'+v+'</b></div>').join('')
+$('key').textContent=mode+' · win / stop / 24h / unresolved'
+function line(rs,c){
+let e=rs.filter(r=>r.result).length,w=n(rs,'TP'),l=n(rs,'SL'),t=n(rs,'24h')
+let name=c?'<button class="link" data-code="'+c.code+'">'+esc(c.title)+'</button>':'All channels'
+return '<tr><td>'+name+'</td><td>'+(c?c.total:list.reduce((a,b)=>a+b.total,0))+'</td><td>'+rs.length+'</td><td>'+e+'</td><td>'+(rs.length-e)+'</td>'+[0,1,2].map(i=>'<td class="win">'+n(rs,'TP',i)+'</td>').join('')+'<td class="loss">'+l+'</td><td>'+t+'</td><td>'+(e-w-l-t)+'</td><td>'+(e?'<div class="bar">'+[w,l,t].map(x=>'<i style="width:'+100*x/e+'%"></i>').join('')+'</div>':'—')+'</td></tr>'
+}
+$('summary').innerHTML=head(['Channel','Posts','Setups','Entries','Missed','TP1 ✓','TP2 ✓','TP3 ✓',mode+' SL','24h','Unclear','Exit mix'])+'<tbody>'+list.map(c=>line(rows.filter(r=>r.code===c.code),c)).join('')+'</tbody><tfoot>'+line(rows)+'</tfoot>'
+$('miss').textContent='No entry · '+([...new Set(rows.map(r=>r.status))].filter(x=>x!=='Entered').map(x=>x+' '+rows.filter(r=>r.status===x).length).join('  /  ')||'None')
+let v=$('outcome').value, found=rows.filter(r=>(!$('channel').value||r.code===+$('channel').value)&&(!$('search').value.trim()||r.base===$('search').value.trim().toUpperCase())&&(!v||r.status===v||r.result?.[m]===v||(v==='Missed'&&!r.result))).reverse()
+$('count').textContent=' · '+found.length+' records'
+const titles=['Post UTC','Channel','Pair','Side','Market','Entry zone','Fill','Stop','TP1','TP2','TP3','Status','Flags']
+exported=[titles.concat(['Fill UTC','Post ID'])]
+$('rows').innerHTML=head(titles)+'<tbody>'+found.map(r=>{
+let c=channels[r.code], vals=[date(r.ts),c.title,r.base+'/USDT',r.side,r.market,r.entry,r.fill??'—',r.stop,...r.targets.map((t,i)=>t+' · '+(r.result?.[i]||'—'))]
+while(vals.length<11)vals.push('—')
+vals.push(r.status,r.flags.join(', '))
+exported.push(vals.concat([r.time?date(r.time):'',r.id]))
+return '<tr>'+vals.map((x,i)=>'<td class="'+(i>=8&&i<=10?r.result?.[i]:'')+'">'+(i?esc(x):'<a target="_blank" rel="noreferrer" href="https://t.me/c/'+c.peer+'/'+r.id+'">'+esc(x)+'</a>')+'</td>').join('')+'</tr>'
+}).join('')+'</tbody>'
+if(!found.length)$('rows').innerHTML='<tr><td>No matching setups in this view.</td></tr>'
+$('log').scrollTop=0
+}
+$('summary').onclick=e=>{if(e.target.dataset.code){$('channel').value=e.target.dataset.code;$('search').value=$('outcome').value='';paint();$('ledger').scrollIntoView()}}
+$('csv').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([exported.map(row=>row.map(v=>'"'+String(v).replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv'}));a.download='SpotLab-signals.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+document.querySelectorAll('input,select').forEach(el=>el.oninput=paint);paint()
+</script></html>

@@ -38,7 +38,7 @@ def notice(db):
         "SELECT status FROM interpretations WHERE source=(SELECT source FROM tracked WHERE code=?) AND mid=?",
         (code, mid),
     ).fetchone()
-    if ai and stage == "Gate spot":
+    if ai and stage in ("Gate spot", "Gate perpetual"):
         detail = f"Hermes / verification · {ai[0]}\n" + detail
     return dict(
         id=key,

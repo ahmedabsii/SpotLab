@@ -78,20 +78,20 @@ def parse(source, body, reply=False, forward=False, edited=False):
     ref = ""
     if source == "profile_a":
         ref = one(r"^SIGNAL ID\s*:\s*#(B[0-9]+)$", text)
-        base = one(r"^COIN\s*:\s*#?([A-Z0-9]{2,16})/USDT(?: .*)?$", text)
+        base = one(r"^COIN\s*:\s*#?([A-Z0-9]{1,16})/USDT(?: .*)?$", text)
         side = one(r"^DIRECTION\s*:\s*(LONG|SHORT)\b", text)
         if not ref:
             return "missing_reference", None
     elif source == "profile_b":
-        base = one(r"^#([A-Z0-9]{2,16})(?: (?:LONG|SHORT))?$", text)
+        base = one(r"^#([A-Z0-9]{1,16})(?: (?:LONG|SHORT))?$", text)
         side = one(r"^(?:#[A-Z0-9]+ )?(LONG|SHORT)$", text)
     elif source == "profile_c":
-        head = one(r"^[#$]?([A-Z0-9]{2,16}) (LONG|SHORT)$", text)
+        head = one(r"^[#$]?([A-Z0-9]{1,16}) (LONG|SHORT)$", text)
         if not head:
             return "format_review", None
         base, side = head
     elif source in ("profile_d", "profile_e"):
-        base = one(r"^[#$]?([A-Z0-9]{2,16})/USDT\b", text)
+        base = one(r"^[#$]?([A-Z0-9]{1,16})/USDT\b", text)
         side = one(r"^(?:DIRECTION\s*:\s*|[#$]?[A-Z0-9]+/USDT )?(LONG|SHORT)$", text)
         if "ANALYSIS" in text or not side:
             return "conditional_review", None
@@ -103,10 +103,10 @@ def parse(source, body, reply=False, forward=False, edited=False):
         return "ambiguous_symbol", None
     mentioned = {
         v.removesuffix("USDT")
-        for v in re.findall(r"(?:[#$]([A-Z][A-Z0-9]{1,15})\b)", text)
+        for v in re.findall(r"(?:[#$]([A-Z][A-Z0-9]{0,15})\b)", text)
         if v != ref
     }
-    mentioned.update(re.findall(r"\b([A-Z0-9]{2,16})/USDT\b", text))
+    mentioned.update(re.findall(r"\b([A-Z0-9]{1,16})/USDT\b", text))
     if mentioned - {base} or len(set(re.findall(r"\b(?:LONG|SHORT)\b", text))) != 1:
         return "conflict", None
     if re.search(
@@ -184,18 +184,18 @@ def explicit(source, body):
     if source == "profile_a":
         if not (
             take(r"SIGNAL ID *: *#B[0-9]+")
-            and take(rf"COIN *: *#[A-Z0-9]{{2,16}}/USDT(?: *\({LEV_RANGE}X\))?")
+            and take(rf"COIN *: *#[A-Z0-9]{{1,16}}/USDT(?: *\({LEV_RANGE}X\))?")
             and take(
                 r"DIRECTION *: *(LONG|SHORT)(?: *\| *TYPE *: *(SWING|SCALP|INTRADAY))?"
             )
         ):
             return False
     elif source == "profile_b":
-        if not take(r"#[A-Z0-9]{2,16} (LONG|SHORT)"):
-            if not (take(r"#[A-Z0-9]{2,16}") and take("LONG|SHORT")):
+        if not take(r"#[A-Z0-9]{1,16} (LONG|SHORT)"):
+            if not (take(r"#[A-Z0-9]{1,16}") and take("LONG|SHORT")):
                 return False
         take(rf"LEVERAGE *: *{LEV_RANGE}X")
-    elif not take(r"[#$]?[A-Z0-9]{2,16} (LONG|SHORT)"):
+    elif not take(r"[#$]?[A-Z0-9]{1,16} (LONG|SHORT)"):
         return False
     if not take(rf"{ENTRY} *: *\$?{NUM}(?: *- *\$?{NUM})?"):
         return False

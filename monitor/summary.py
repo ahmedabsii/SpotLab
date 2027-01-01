@@ -77,7 +77,7 @@ def snapshot(db, owner):
                     continue
                 if "goal" in p:
                     data["open"].append(
-                        f"{pair} {p['side']} · TP{p['goal'] + 1} at {p['targets'][p['goal']]} · SL {p['stop']} · entry {p['entry']} · qty {p['left']} · stepped stop {p['policy']['protection']} · cap {p['ceiling']}× · exposure {D(p['exposure']):.4f}×"
+                        f"{pair} {p['side']} · {'perpetual' if p.get('perpetual') else 'spot'} · TP{p['goal'] + 1} at {p['targets'][p['goal']]} · SL {p['stop']} · entry {p['entry']} · qty {p['left']} · stepped stop {p['policy']['protection']} · cap {p['ceiling']}× · exposure {D(p['exposure']):.4f}×"
                     )
                     continue
                 data["open"].append(
